@@ -73,12 +73,50 @@ Deno.serve(async (req) => {
       .order('created_at', { ascending: true })
       .limit(slotsAvailable);
 
-    // Trigger Stage A for each
+    // Trigger appropriate stage for each (resume-aware)
     for (const novel of (pendingNovels || [])) {
-      await invokeNextStage('novel-stage-a', {
-        novel_id: novel.id,
-        job_id: job_id,
-      });
+      const { data: novelData } = await supabase
+        .from('novels')
+        .select('stage_data, retry_count')
+        .eq('id', novel.id)
+        .single();
+
+      const stageData = (novelData?.stage_data as Record<string, unknown>) || {};
+
+      // Determine which stage to resume from based on existing stage_data
+      let resumeFunction = 'novel-stage-a';
+      const resumeBody: Record<string, unknown> = { novel_id: novel.id, job_id: job_id };
+
+      if (stageData.chapters && (stageData.chapters as string[]).length > 0) {
+        resumeFunction = 'novel-stage-e';
+        resumeBody.chapter_offset = (stageData.chapters as string[]).length * 10;
+      } else if (stageData.chapter_plan) {
+        resumeFunction = 'novel-stage-e';
+        resumeBody.chapter_offset = 0;
+      } else if (stageData.skeleton) {
+        resumeFunction = 'novel-stage-d';
+      } else if (stageData.batch_summaries && (stageData.batch_summaries as string[]).length > 0) {
+        const totalBatches = (stageData.scan_result as { batch_count: number })?.batch_count || 0;
+        const doneBatches = (stageData.batch_summaries as string[]).length;
+        if (doneBatches >= totalBatches) {
+          resumeFunction = 'novel-stage-c';
+        } else {
+          resumeFunction = 'novel-stage-b';
+          resumeBody.batch_offset = doneBatches;
+        }
+      } else if (stageData.scan_result) {
+        resumeFunction = 'novel-stage-b';
+        resumeBody.batch_offset = 0;
+      }
+
+      if (novelData && novelData.retry_count > 0) {
+        await supabase
+          .from('novels')
+          .update({ retry_count: (novelData.retry_count || 0) + 1 })
+          .eq('id', novel.id);
+      }
+
+      await invokeNextStage(resumeFunction, resumeBody);
     }
 
     return new Response(
