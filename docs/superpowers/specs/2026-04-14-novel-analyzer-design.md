@@ -96,7 +96,7 @@ Each stage is a separate Edge Function invocation. Chaining is done via `pg_net`
 ### Dispatcher Function
 
 Manages concurrency per job:
-- Triggered when a job is created or a novel completes/fails
+- Triggered via a database webhook (Supabase Database Webhooks) on INSERT to `jobs` table and on UPDATE to `novels` table when status changes to `completed` or `failed`
 - Counts active novels (status between stage_a and stage_f)
 - If under concurrency_limit, picks the next pending novel and triggers Stage A
 - Updates `jobs.completed_novels` counter
@@ -128,7 +128,7 @@ Batch sizes in Stage A are calculated based on the selected provider:
 
 ### Prompt Auto-matching
 
-Each stage fetches the active prompt template from `prompt_templates` for the selected provider. System message = prompt template, user message = novel content or intermediate data.
+Each stage fetches the active prompt template from `prompt_templates` for the selected provider. The full prompt is stored as one document per provider, but each Edge Function extracts only the section relevant to its stage (e.g., Stage C extracts the "Build Skeleton" instructions). Stage-to-section mapping is hardcoded in each Edge Function — the prompt template itself is not split into separate rows per stage.
 
 ### API Keys
 
