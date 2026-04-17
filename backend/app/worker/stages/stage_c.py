@@ -1,8 +1,324 @@
+"""Stage C — Skeleton Reconstruction.
+
+Loads all node cards for the task, calls the LLM twice to produce:
+1. GlobalConstant — char_whitelist, power_keywords, villain_summary,
+   world_settings, name_blacklist
+2. TaskAnalysis   — style_analysis, story_framework, char_network,
+   world_settings, main_plots, stage_division
+
+Both rows are persisted idempotently (old rows are deleted first).
+"""
+import json
 import logging
+import uuid
+
+from sqlalchemy import delete, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.config import settings
+from app.db import async_session_factory
+from app.infra.redis_client import RedisClient
+from app.infra.retry import retry_with_backoff
+from app.llm.adapter import create_adapter
+from app.models.enums import NodeCardQuality, TaskStatus, TokenLogStage
+from app.models.global_constant import GlobalConstant
+from app.models.model_plan import ModelPlan
+from app.models.node_card import NodeCard
+from app.models.task import Task
+from app.models.task_analysis import TaskAnalysis
+from app.models.token_log import TokenLog
+from app.worker.stages.stage_b import _get_api_key
 
 logger = logging.getLogger(__name__)
 
+# ---------------------------------------------------------------------------
+# Response parsers
+# ---------------------------------------------------------------------------
+
+def _strip_code_block(text: str) -> str:
+    """Remove markdown code fences (``` or ```json) from LLM responses."""
+    text = text.strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        inner: list[str] = []
+        in_fence = False
+        for line in lines:
+            if line.startswith("```"):
+                in_fence = not in_fence
+                continue
+            inner.append(line)
+        text = "\n".join(inner).strip()
+    return text
+
+
+def parse_global_constants(raw: str) -> dict:
+    """Parse LLM output into global-constants dict.
+
+    On success: returns dict with char_whitelist, power_keywords,
+    villain_summary, world_settings, name_blacklist.
+    On failure: returns dict with empty lists for all five fields.
+    """
+    text = _strip_code_block(raw)
+    try:
+        data = json.loads(text)
+        return {
+            "char_whitelist": data.get("char_whitelist", []),
+            "power_keywords": data.get("power_keywords", []),
+            "villain_summary": data.get("villain_summary", []),
+            "world_settings": data.get("world_settings", []),
+            "name_blacklist": data.get("name_blacklist", []),
+        }
+    except (json.JSONDecodeError, AttributeError):
+        logger.warning("parse_global_constants: JSON decode failed, using empty fallback")
+        return {
+            "char_whitelist": [],
+            "power_keywords": [],
+            "villain_summary": [],
+            "world_settings": [],
+            "name_blacklist": [],
+        }
+
+
+def parse_task_analysis(raw: str) -> dict:
+    """Parse LLM output into task-analysis dict.
+
+    On success: returns all six fields.
+    On failure: puts raw[:800] into style_analysis, everything else empty string.
+    """
+    text = _strip_code_block(raw)
+    try:
+        data = json.loads(text)
+        return {
+            "style_analysis": data.get("style_analysis", ""),
+            "story_framework": data.get("story_framework", ""),
+            "char_network": data.get("char_network", ""),
+            "world_settings": data.get("world_settings", ""),
+            "main_plots": data.get("main_plots", ""),
+            "stage_division": data.get("stage_division", ""),
+        }
+    except (json.JSONDecodeError, AttributeError):
+        logger.warning("parse_task_analysis: JSON decode failed, using raw-text fallback")
+        return {
+            "style_analysis": raw[:800],
+            "story_framework": "",
+            "char_network": "",
+            "world_settings": "",
+            "main_plots": "",
+            "stage_division": "",
+        }
+
+
+# ---------------------------------------------------------------------------
+# Prompt builders
+# ---------------------------------------------------------------------------
+
+_GLOBAL_CONSTANTS_SYSTEM = (
+    "你是专业的小说分析助手。根据提供的小说节点卡片内容，"
+    "提取全局常量信息，以JSON格式输出，包含以下字段：\n"
+    "- char_whitelist: 主要人物列表（数组）\n"
+    "- power_keywords: 力量体系关键词（数组）\n"
+    "- villain_summary: 反派角色简介（数组）\n"
+    "- world_settings: 世界观设定要点（数组）\n"
+    "- name_blacklist: 需要屏蔽/忽略的名称（数组）\n"
+    "只输出JSON，不要其他内容。"
+)
+
+_TASK_ANALYSIS_SYSTEM = (
+    "你是专业的小说分析助手。根据提供的小说节点卡片内容，"
+    "进行深度分析，以JSON格式输出，包含以下字段：\n"
+    "- style_analysis: 写作风格分析（400-800字）\n"
+    "- story_framework: 故事结构框架分析（400-800字）\n"
+    "- char_network: 人物关系网络描述（字符串）\n"
+    "- world_settings: 世界观与设定描述（字符串）\n"
+    "- main_plots: 主要情节线索梳理（字符串）\n"
+    "- stage_division: 故事阶段划分分析（字符串）\n"
+    "只输出JSON，不要其他内容。"
+)
+
+
+# ---------------------------------------------------------------------------
+# Card text builder
+# ---------------------------------------------------------------------------
+
+def _build_cards_text(cards: list[NodeCard]) -> str:
+    """Build the unified text block from all node cards.
+
+    Standard (normal) cards: include event_main, char_changes, stage_end.
+    Degraded cards: include only event_main (timeline contribution only).
+    """
+    lines: list[str] = []
+    for i, card in enumerate(cards, start=1):
+        content = card.content_json or {}
+        event_main = content.get("event_main", "")
+        if card.quality == NodeCardQuality.DEGRADED:
+            lines.append(f"[卡片{i}·降级] {event_main}")
+        else:
+            char_changes = content.get("char_changes", "")
+            stage_end = content.get("stage_end", "")
+            lines.append(
+                f"[卡片{i}] {event_main}\n"
+                f"人物变化: {char_changes}\n"
+                f"阶段状态: {stage_end}"
+            )
+    return "\n\n".join(lines)
+
+
+# ---------------------------------------------------------------------------
+# LLM helper
+# ---------------------------------------------------------------------------
+
+async def _call_llm_c(
+    model_name: str,
+    system_prompt: str,
+    user_prompt: str,
+    task_id: uuid.UUID,
+    run_no: int,
+    session: AsyncSession,
+) -> str:
+    """Single LLM call with token logging for Stage C."""
+    api_key = _get_api_key(model_name)
+    adapter = create_adapter(model_name, api_key)
+    estimated_input = len(user_prompt) // 4
+
+    async def _call():
+        return await adapter.generate(
+            system=system_prompt,
+            user=user_prompt,
+            max_tokens=2048,
+        )
+
+    response = await retry_with_backoff(_call)
+
+    log = TokenLog(
+        task_id=task_id,
+        run_no=run_no,
+        stage=TokenLogStage.C,
+        model_name=model_name,
+        estimated_input_tokens=estimated_input,
+        estimated_output_tokens=response.output_tokens,
+        retry_count=0,
+        is_fallback=False,
+        request_id=response.request_id,
+        is_success=True,
+    )
+    session.add(log)
+    await session.flush()
+
+    return response.content
+
+
+# ---------------------------------------------------------------------------
+# Main stage handler
+# ---------------------------------------------------------------------------
 
 async def handle_stage_c(task_id: str):
-    logger.info("Stage C: task=%s — not yet implemented", task_id)
-    raise NotImplementedError("Stage C")
+    """Entry point called by the worker consumer."""
+    tid = uuid.UUID(task_id)
+    redis = RedisClient(settings.redis_url)
+    await redis.connect()
+
+    try:
+        async with async_session_factory() as session:
+            # 1. Load task and set status to PROCESSING_C
+            task: Task = await session.get(Task, tid)
+            if task is None:
+                raise ValueError(f"Task {task_id} not found")
+
+            task.status = TaskStatus.PROCESSING_C
+            await session.commit()
+            logger.info("Stage C started: task=%s", task_id)
+
+        async with async_session_factory() as session:
+            # 2. Idempotent: delete old global_constants + task_analysis for this task
+            await session.execute(
+                delete(GlobalConstant).where(GlobalConstant.task_id == tid)
+            )
+            await session.execute(
+                delete(TaskAnalysis).where(TaskAnalysis.task_id == tid)
+            )
+            await session.commit()
+
+        async with async_session_factory() as session:
+            # 3. Load all node cards ordered by seq_order
+            result = await session.execute(
+                select(NodeCard)
+                .where(NodeCard.task_id == tid)
+                .order_by(NodeCard.seq_order)
+            )
+            cards = list(result.scalars().all())
+
+            # 4. Gate: must have at least one standard (normal) card
+            standard_cards = [c for c in cards if c.quality == NodeCardQuality.NORMAL]
+            if not standard_cards:
+                logger.error(
+                    "Stage C FAILED: task=%s has no standard (normal) node cards", task_id
+                )
+                task_fail = await session.get(Task, tid)
+                task_fail.status = TaskStatus.FAILED
+                await session.commit()
+                return
+
+            # 5. Build unified card text
+            cards_text = _build_cards_text(cards)
+            user_prompt = f"以下是小说的节点卡片内容：\n\n{cards_text}"
+
+            # 6. Load model plan — stage_cd_primary model
+            task_obj = await session.get(Task, tid)
+            model_plan: ModelPlan = await session.get(ModelPlan, task_obj.model_plan_id)
+            model_name = model_plan.stage_cd_primary
+
+            # 7. Call LLM for global_constants
+            logger.info("Stage C: calling LLM for global_constants, task=%s", task_id)
+            raw_gc = await _call_llm_c(
+                model_name=model_name,
+                system_prompt=_GLOBAL_CONSTANTS_SYSTEM,
+                user_prompt=user_prompt,
+                task_id=tid,
+                run_no=task_obj.run_no,
+                session=session,
+            )
+            gc_data = parse_global_constants(raw_gc)
+
+            # 8. Call LLM for task_analysis
+            logger.info("Stage C: calling LLM for task_analysis, task=%s", task_id)
+            raw_ta = await _call_llm_c(
+                model_name=model_name,
+                system_prompt=_TASK_ANALYSIS_SYSTEM,
+                user_prompt=user_prompt,
+                task_id=tid,
+                run_no=task_obj.run_no,
+                session=session,
+            )
+            ta_data = parse_task_analysis(raw_ta)
+
+            # 9. Save both to DB
+            gc = GlobalConstant(
+                task_id=tid,
+                char_whitelist=gc_data["char_whitelist"],
+                power_keywords=gc_data["power_keywords"],
+                villain_summary=gc_data["villain_summary"],
+                world_settings=gc_data["world_settings"],
+                name_blacklist=gc_data["name_blacklist"],
+            )
+            session.add(gc)
+
+            ta = TaskAnalysis(
+                task_id=tid,
+                style_analysis=ta_data["style_analysis"] or "",
+                story_framework=ta_data["story_framework"] or "",
+                char_network=ta_data["char_network"] or "",
+                world_settings=ta_data["world_settings"] or "",
+                main_plots=ta_data["main_plots"] or "",
+                stage_division=ta_data["stage_division"] or "",
+            )
+            session.add(ta)
+
+            await session.commit()
+            logger.info("Stage C: saved global_constants + task_analysis for task=%s", task_id)
+
+        # 10. Publish stage "D"
+        await redis.publish_stage(settings.stream_name, task_id, "D")
+        logger.info("Stage C complete: task=%s, published stage D", task_id)
+
+    finally:
+        await redis.close()
