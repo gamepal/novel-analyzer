@@ -18,12 +18,24 @@ def check_word_count(word_count: int, tier: Tier) -> list[str]:
     return []
 
 
+_NEW_CHAR_THRESHOLD = 3  # Only flag if >= 3 truly unknown names found
+
+# Common suffixes that jieba tags as nr but aren't real character names
+_FALSE_POSITIVE_SUFFIXES = re.compile(
+    r"(小姐|夫人|先生|大人|老师|姑娘|公子|少爷|大哥|大姐|师父|师兄|师姐|师弟|师妹"
+    r"|前辈|晚辈|陛下|殿下|将军|丫鬟|丫头|姐姐|哥哥|妹妹|弟弟|爷爷|奶奶|父亲|母亲)$"
+)
+
+
 def check_new_characters(
     text: str,
     char_whitelist: list[dict],
     name_blacklist: list[str],
 ) -> list[str]:
-    """Check for unknown character names using jieba (fallback: 2-4 char sliding window)."""
+    """Check for unknown character names using jieba (fallback: 2-4 char sliding window).
+
+    Only flags if >= 3 truly unknown names are found, to reduce false positives.
+    """
     known_names: set[str] = set()
     for entry in (char_whitelist or []):
         if isinstance(entry, dict):
@@ -32,6 +44,7 @@ def check_new_characters(
                 known_names.add(alias)
         elif isinstance(entry, str):
             known_names.add(entry)
+    known_names.discard("")
     blacklist_set = set(name_blacklist or [])
 
     try:
@@ -48,7 +61,22 @@ def check_new_characters(
                     candidate_names.add(seg)
 
     unknown = candidate_names - known_names - blacklist_set
-    if unknown:
+
+    # Filter out false positives
+    filtered: set[str] = set()
+    for name in unknown:
+        # Skip common title/relationship suffixes
+        if _FALSE_POSITIVE_SUFFIXES.search(name):
+            continue
+        # Skip if it's a substring of a known name (e.g. "张" from "张三")
+        if any(name in kn for kn in known_names):
+            continue
+        # Skip if a known name is a substring of this candidate (e.g. "张三丰" contains "张三")
+        if any(kn in name for kn in known_names if len(kn) >= 2):
+            continue
+        filtered.add(name)
+
+    if len(filtered) >= _NEW_CHAR_THRESHOLD:
         return ["new_character"]
     return []
 
