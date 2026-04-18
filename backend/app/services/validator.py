@@ -25,11 +25,14 @@ def check_new_characters(
 ) -> list[str]:
     """Check for unknown character names using jieba (fallback: 2-4 char sliding window)."""
     known_names: set[str] = set()
-    for entry in char_whitelist:
-        known_names.add(entry["name"])
-        for alias in entry.get("aliases", []):
-            known_names.add(alias)
-    blacklist_set = set(name_blacklist)
+    for entry in (char_whitelist or []):
+        if isinstance(entry, dict):
+            known_names.add(entry.get("name", ""))
+            for alias in entry.get("aliases", []):
+                known_names.add(alias)
+        elif isinstance(entry, str):
+            known_names.add(entry)
+    blacklist_set = set(name_blacklist or [])
 
     try:
         import jieba.posseg as pseg  # type: ignore

@@ -58,9 +58,14 @@ def build_chapter_prompt(
     tier: Tier,
 ) -> str:
     """Build the user prompt for chapter expansion."""
-    char_names = ", ".join(
-        entry["name"] for entry in global_constants.get("char_whitelist", [])
-    )
+    whitelist = global_constants.get("char_whitelist", []) or []
+    names = []
+    for entry in whitelist:
+        if isinstance(entry, dict):
+            names.append(entry.get("name", ""))
+        elif isinstance(entry, str):
+            names.append(entry)
+    char_names = ", ".join(n for n in names if n)
 
     lines = [
         f"第{chapter:02d}章 {beat['title']}",
