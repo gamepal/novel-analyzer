@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import ForeignKey, JSON
 from sqlalchemy.dialects.postgresql import JSONB
@@ -24,5 +24,5 @@ class GlobalConstant(Base):
     world_settings: Mapped[dict] = mapped_column(_JSONB, nullable=False)
     name_blacklist: Mapped[dict] = mapped_column(_JSONB, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
-        nullable=False, default=lambda: datetime.now(timezone.utc)
+        nullable=False, default=datetime.utcnow
     )
