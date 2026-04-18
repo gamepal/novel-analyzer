@@ -126,7 +126,9 @@ _GLOBAL_CONSTANTS_SYSTEM = (
 _TASK_ANALYSIS_SYSTEM = (
     "你是专业的小说分析助手。根据提供的小说节点卡片内容，"
     "进行深度分析，以JSON格式输出，包含以下字段：\n"
-    "- style_analysis: 写作风格分析（400-800字）\n"
+    "- style_analysis: 写作风格分析（400-800字）。"
+    "注意：输入小说统一采用第三人称有限视角（紧贴一个角色内心的他/她叙述），"
+    "请在风格分析中明确标注此视角特征\n"
     "- story_framework: 故事结构框架分析（400-800字）\n"
     "- char_network: 人物关系网络描述（字符串）\n"
     "- world_settings: 世界观与设定描述（字符串）\n"
