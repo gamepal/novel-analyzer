@@ -98,8 +98,16 @@ async def upload_task(
     with open(file_path, "wb") as f:
         f.write(data)
 
-    # Insert task row
-    file_name = file.filename or "upload.txt"
+    # Insert task row — fix Chinese filename encoding
+    raw_name = file.filename or "upload.txt"
+    file_name = raw_name
+    # Multipart filenames may arrive as Latin-1; try to recover UTF-8 or GBK
+    for target_enc in ["utf-8", "gbk"]:
+        try:
+            file_name = raw_name.encode("latin-1").decode(target_enc)
+            break
+        except (UnicodeDecodeError, UnicodeEncodeError):
+            continue
     task = Task(
         id=task_id,
         file_hash=file_hash,
