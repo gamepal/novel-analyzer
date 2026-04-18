@@ -7,7 +7,7 @@ import { useTaskWebSocket } from "@/hooks/useTaskWebSocket";
 
 interface Task {
   id: string;
-  original_filename: string;
+  file_name: string | null;
   status: string;
   word_count: number | null;
   tier: string | null;
@@ -66,7 +66,7 @@ export default function TaskDetailPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = task.original_filename.replace(/\.txt$/, "") + "_analyzed.txt";
+    a.download = (task.file_name || "untitled").replace(/\.txt$/, "") + "_analyzed.txt";
     a.click();
     URL.revokeObjectURL(url);
   }
@@ -94,7 +94,7 @@ export default function TaskDetailPage() {
         <Link href="/dashboard" className="text-gray-500 hover:text-gray-700 text-sm">
           ← Dashboard
         </Link>
-        <h1 className="text-2xl font-bold text-gray-800 ml-2">{task.original_filename}</h1>
+        <h1 className="text-2xl font-bold text-gray-800 ml-2">{(task.file_name || "untitled")}</h1>
       </div>
 
       <div className="bg-white shadow-md rounded-lg p-6 space-y-4">

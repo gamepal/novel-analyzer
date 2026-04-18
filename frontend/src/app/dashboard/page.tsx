@@ -5,7 +5,7 @@ import { api } from "@/lib/api";
 
 interface Task {
   id: string;
-  original_filename: string;
+  file_name: string | null;
   status: string;
   word_count: number | null;
   tier: string | null;
@@ -13,7 +13,7 @@ interface Task {
 }
 
 interface TasksResponse {
-  items: Task[];
+  tasks: Task[];
   total: number;
   page: number;
   page_size: number;
@@ -134,16 +134,16 @@ export default function DashboardPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
-                {data?.items.length === 0 && (
+                {data?.tasks.length === 0 && (
                   <tr>
                     <td colSpan={5} className="text-center py-8 text-gray-400">No tasks found.</td>
                   </tr>
                 )}
-                {data?.items.map((task) => (
+                {data?.tasks.map((task) => (
                   <tr key={task.id} className="hover:bg-gray-50 transition-colors">
                     <td className="px-4 py-3">
                       <Link href={`/tasks/${task.id}`} className="text-blue-600 hover:underline font-medium">
-                        {task.original_filename}
+                        {task.file_name || "untitled"}
                       </Link>
                     </td>
                     <td className="px-4 py-3">
