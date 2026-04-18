@@ -8,6 +8,7 @@ Supports checkpoint resume via task.e_group_done.
 """
 import json
 import logging
+import re
 import uuid
 
 from sqlalchemy import delete, func, select
@@ -36,14 +37,46 @@ _GROUPS = [(1, 30), (31, 60)]
 
 _CHAPTER_SYSTEM = (
     "你是小说大纲写作专家。根据提供的Beat Sheet和素材，撰写本章梗概。\n"
-    "要求：\n"
-    "- 统一使用第三人称有限视角（用「他/她」叙述，紧贴主角内心），"
-    "无论原文使用何种人称，输出一律转为第三人称有限视角\n"
-    "- 正文必须以output_state描述的状态收尾\n"
-    "- 不得提前或跳过output_state\n"
-    '- 禁止自述、流程说明、\u201c本章略过\u201d\u201c同上\u201d\n'
-    "- 忠于节点卡素材，不虚构"
+    "\n"
+    "【核心红线 — 违反任何一条即为失败】\n"
+    "1. 严禁虚构：只能基于节点卡素材中已有的情节、人物和场景进行梗概撰写。"
+    "绝对不能引入节点卡中不存在的新情节线（如商战、阴谋、战争、军事等）。"
+    "如果素材不足，宁可缩短字数，也不要编造内容。\n"
+    "2. 人称一致：统一使用第三人称有限视角。"
+    "根据人物信息中标注的性别使用正确的「他」或「她」，全文保持一致，绝对不能混用。\n"
+    "3. 正文必须以output_state描述的状态收尾，不得提前或跳过。\n"
+    "4. 禁止出现以下内容：流程说明、自我描述、「本章略过」「同上」、"
+    "output_state/input_state等标记词。\n"
+    "\n"
+    "【质量要求】\n"
+    "- 紧贴节点卡素材，用细腻的叙述展开已有情节\n"
+    "- 保持小说的情感基调和类型特征（如言情保持言情、玄幻保持玄幻）\n"
+    "- 每章之间情节要自然衔接，不要跳跃式推进"
 )
+
+
+# ---------------------------------------------------------------------------
+# Content cleaner — remove leaked markers from LLM output
+# ---------------------------------------------------------------------------
+
+_MARKER_PATTERNS = [
+    re.compile(r"output_state[:：]\s*.*$", re.MULTILINE),
+    re.compile(r"input_state[:：]\s*.*$", re.MULTILINE),
+    re.compile(r"Beat\s*Sheet[:：].*$", re.MULTILINE),
+    re.compile(r"^目标[:：]\s*.*$", re.MULTILINE),
+    re.compile(r"^起点.*[:：]\s*.*$", re.MULTILINE),
+    re.compile(r"^终点.*[:：]\s*.*$", re.MULTILINE),
+]
+
+
+def _clean_chapter_content(raw: str) -> str:
+    """Remove leaked structural markers from chapter content."""
+    content = raw.strip()
+    for pattern in _MARKER_PATTERNS:
+        content = pattern.sub("", content)
+    # Collapse multiple blank lines left by removals
+    content = re.sub(r"\n{3,}", "\n\n", content)
+    return content.strip()
 
 
 # ---------------------------------------------------------------------------
@@ -61,13 +94,19 @@ def build_chapter_prompt(
 ) -> str:
     """Build the user prompt for chapter expansion."""
     whitelist = global_constants.get("char_whitelist", []) or []
-    names = []
+    char_info_parts = []
     for entry in whitelist:
         if isinstance(entry, dict):
-            names.append(entry.get("name", ""))
+            name = entry.get("name", "")
+            gender = entry.get("gender", "")
+            if name:
+                if gender:
+                    char_info_parts.append(f"{name}（{gender}）")
+                else:
+                    char_info_parts.append(name)
         elif isinstance(entry, str):
-            names.append(entry)
-    char_names = ", ".join(n for n in names if n)
+            char_info_parts.append(entry)
+    char_info = ", ".join(char_info_parts) if char_info_parts else "（见节点卡素材）"
 
     lines = [
         f"第{chapter:02d}章 {beat['title']}",
@@ -77,7 +116,8 @@ def build_chapter_prompt(
         f"  起点(input_state): {beat['input_state']}",
         f"  终点(output_state): {beat['output_state']}",
         "",
-        f"主要人物: {char_names}",
+        f"主要人物: {char_info}",
+        "（请严格按照人物性别使用「他」或「她」）",
         "",
     ]
 
@@ -302,7 +342,7 @@ async def handle_stage_e(task_id: str):
                         )
                         await llm_session.commit()
 
-                    content = raw
+                    content = _clean_chapter_content(raw)
                     word_count = len(content)
 
                     # Validate

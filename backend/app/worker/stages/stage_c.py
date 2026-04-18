@@ -115,7 +115,9 @@ def parse_task_analysis(raw: str) -> dict:
 _GLOBAL_CONSTANTS_SYSTEM = (
     "你是专业的小说分析助手。根据提供的小说节点卡片内容，"
     "提取全局常量信息，以JSON格式输出，包含以下字段：\n"
-    "- char_whitelist: 主要人物列表（数组）\n"
+    '- char_whitelist: 主要人物列表（数组），每个元素格式为 '
+    '{"name":"人名","aliases":["别称"],"gender":"男/女"}，'
+    "必须准确标注每个人物的性别\n"
     "- power_keywords: 力量体系关键词（数组）\n"
     "- villain_summary: 反派角色简介（数组）\n"
     "- world_settings: 世界观设定要点（数组）\n"

@@ -80,7 +80,7 @@ def parse_beat_sheet_response(raw: str) -> dict:
 _BEAT_SHEET_SYSTEM = (
     "你是专业的小说结构规划助手。根据提供的节点卡片内容，"
     "为指定章节生成章节大纲，以JSON格式输出，包含以下字段：\n"
-    "- title: 章节标题（10-20字）\n"
+    "- title: 章节标题（10-20字，必须唯一，不得与已有章节标题重复）\n"
     "- goal: 本章核心目标（20-40字）\n"
     "- input_state: 本章开始时的情节状态（30-50字）\n"
     "- output_state: 本章结束时的情节状态（30-50字）\n"
@@ -92,10 +92,13 @@ def _build_beat_sheet_prompt(
     chapter_num: int,
     card_context: str,
     prev_output_state: str,
+    existing_titles: list[str] | None = None,
 ) -> str:
     parts = [f"请为第{chapter_num}章生成章节大纲。"]
     if prev_output_state:
         parts.append(f"上一章结束状态：{prev_output_state}")
+    if existing_titles:
+        parts.append(f"已有章节标题（请勿重复）：{', '.join(existing_titles[-10:])}")
     parts.append(f"本章相关节点卡片内容：\n{card_context}")
     return "\n\n".join(parts)
 
@@ -206,6 +209,7 @@ async def handle_stage_d(task_id: str):
         # 6. Generate beat sheets for each of the 60 chapters
         placeholder_count = 0
         prev_output_state = ""
+        existing_titles: list[str] = []
 
         for chapter_num in range(1, _TOTAL_CHAPTERS + 1):
             chapter_info = allocation.get(chapter_num, {"source_node_card_ids": []})
@@ -224,6 +228,7 @@ async def handle_stage_d(task_id: str):
                 chapter_num=chapter_num,
                 card_context=card_context,
                 prev_output_state=prev_output_state,
+                existing_titles=existing_titles,
             )
 
             # LLM call with max 3 retries
@@ -292,6 +297,8 @@ async def handle_stage_d(task_id: str):
                 await save_session.commit()
 
             prev_output_state = parsed["output_state"]
+            if parsed.get("title"):
+                existing_titles.append(parsed["title"])
 
             logger.info(
                 "Stage D: chapter %d/%d done (placeholder=%s, inconsistent=%s), task=%s",

@@ -13,10 +13,12 @@ _SHORT_CONFIGS = [
     (20_000, 50_000, 800, 1_500, 200),
 ]
 
-# Standard (long) slice config
-_STD_TARGET_MIN = 8_000
-_STD_TARGET_MAX = 12_000
+# Standard (long) slice config — smaller targets for higher density
+# PRD says 8k-12k, but we need at least ~20 slices to support 60 chapters
+_STD_TARGET_MIN = 3_000
+_STD_TARGET_MAX = 5_000
 _STD_WINDOW = 500
+_STD_MIN_SLICES = 20  # Minimum slices for standard novels too
 _SHORT_MIN_SLICES = 20
 
 
@@ -109,37 +111,43 @@ def slice_standard(
     """For long texts (>50k chars). Aggregate chapters targeting 8000-12000 chars.
     If no chapters, use fixed-size slicer with paragraph alignment.
     """
+    target = (_STD_TARGET_MIN + _STD_TARGET_MAX) // 2
+
     if not chapters:
-        return _fixed_slice(text, file_hash, (_STD_TARGET_MIN + _STD_TARGET_MAX) // 2, _STD_WINDOW)
+        slices = _fixed_slice(text, file_hash, target, _STD_WINDOW)
+    else:
+        slices = []
+        group_start = chapters[0]["start"]
+        group_end = chapters[0]["end"]
 
-    slices: list[dict] = []
-    group_start = chapters[0]["start"]
-    group_end = chapters[0]["end"]
+        for ch in chapters[1:]:
+            prospective_len = ch["end"] - group_start
+            if prospective_len > _STD_TARGET_MAX and (group_end - group_start) >= _STD_TARGET_MIN:
+                slice_id = compute_slice_id(file_hash, group_start, group_end)
+                slices.append({
+                    "id": slice_id,
+                    "text": text[group_start:group_end],
+                    "start": group_start,
+                    "end": group_end,
+                })
+                group_start = ch["start"]
+                group_end = ch["end"]
+            else:
+                group_end = ch["end"]
 
-    for ch in chapters[1:]:
-        prospective_len = ch["end"] - group_start
-        if prospective_len > _STD_TARGET_MAX and (group_end - group_start) >= _STD_TARGET_MIN:
-            # flush current group
-            slice_id = compute_slice_id(file_hash, group_start, group_end)
-            slices.append({
-                "id": slice_id,
-                "text": text[group_start:group_end],
-                "start": group_start,
-                "end": group_end,
-            })
-            group_start = ch["start"]
-            group_end = ch["end"]
-        else:
-            group_end = ch["end"]
+        slice_id = compute_slice_id(file_hash, group_start, group_end)
+        slices.append({
+            "id": slice_id,
+            "text": text[group_start:group_end],
+            "start": group_start,
+            "end": group_end,
+        })
 
-    # flush last group
-    slice_id = compute_slice_id(file_hash, group_start, group_end)
-    slices.append({
-        "id": slice_id,
-        "text": text[group_start:group_end],
-        "start": group_start,
-        "end": group_end,
-    })
+    # Ensure minimum slice count — re-slice with smaller target if needed
+    while len(slices) < _STD_MIN_SLICES and target > 1000:
+        target = max(1000, target * 2 // 3)
+        slices = _fixed_slice(text, file_hash, target, _STD_WINDOW)
+
     return slices
 
 
