@@ -18,7 +18,7 @@ def check_word_count(word_count: int, tier: Tier) -> list[str]:
     return []
 
 
-_NEW_CHAR_THRESHOLD = 3  # Only flag if >= 3 truly unknown names found
+_NEW_CHAR_THRESHOLD = 8  # Only flag if >= 8 truly unknown names found per chapter
 
 # Common suffixes that jieba tags as nr but aren't real character names
 _FALSE_POSITIVE_SUFFIXES = re.compile(
