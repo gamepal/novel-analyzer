@@ -15,32 +15,11 @@ from app.models.enums import TaskStatus, Tier
 from app.models.task import Task
 from app.models.user import User
 from app.schemas.task import TaskListResponse, TaskResponse
+from app.services.preprocessor import count_words, detect_and_decode, preprocess_text
 
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 CHAPTER_PATTERN = re.compile(r"第[一二三四五六七八九十百千\d]+章")
-
-
-def _detect_encoding(data: bytes) -> str:
-    """Try UTF-8 first, then fall back to chardet."""
-    try:
-        data.decode("utf-8")
-        return "utf-8"
-    except UnicodeDecodeError:
-        try:
-            import chardet
-
-            detected = chardet.detect(data)
-            return detected.get("encoding") or "utf-8"
-        except ImportError:
-            return "utf-8"
-
-
-def _count_words(text: str) -> int:
-    """Count Chinese characters + space-separated tokens."""
-    chinese_chars = len(re.findall(r"[\u4e00-\u9fff]", text))
-    other_words = len(re.findall(r"[a-zA-Z0-9]+", text))
-    return chinese_chars + other_words
 
 
 @router.post("", response_model=TaskResponse, status_code=status.HTTP_201_CREATED)
@@ -58,18 +37,18 @@ async def upload_task(
             detail=f"File too large. Max size is {settings.max_file_size_bytes} bytes.",
         )
 
-    # Detect encoding and decode
-    encoding = _detect_encoding(data)
+    # Detect encoding, decode, and preprocess
     try:
-        text = data.decode(encoding)
-    except (UnicodeDecodeError, LookupError):
+        text = detect_and_decode(data)
+    except ValueError:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Cannot decode file. Please upload a valid UTF-8 text file.",
+            detail="Cannot decode file. Supported encodings: UTF-8, GBK, GB18030.",
         )
+    text = preprocess_text(text)
 
     # Count words
-    word_count = _count_words(text)
+    word_count = count_words(text)
     if word_count < 5_000:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -91,12 +70,12 @@ async def upload_task(
     chapters_found = CHAPTER_PATTERN.findall(text)
     original_chapter_count = len(set(chapters_found)) if chapters_found else 0
 
-    # Save file
+    # Save preprocessed text as UTF-8
     task_id = uuid.uuid4()
     os.makedirs(settings.upload_dir, exist_ok=True)
     file_path = os.path.join(settings.upload_dir, f"{task_id}.txt")
-    with open(file_path, "wb") as f:
-        f.write(data)
+    with open(file_path, "w", encoding="utf-8") as f:
+        f.write(text)
 
     # Insert task row — fix Chinese filename encoding
     raw_name = file.filename or "upload.txt"
