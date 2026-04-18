@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import AppShell from "@/components/AppShell";
 
 interface Version {
   version: number;
@@ -14,23 +15,14 @@ interface Version {
   created_at: string;
 }
 
-const FLAG_COLORS: Record<string, string> = {
-  LENGTH_SHORT: "bg-orange-100 text-orange-700",
-  LENGTH_LONG: "bg-orange-100 text-orange-700",
-  QUALITY_LOW: "bg-red-100 text-red-700",
-  COHERENCE: "bg-purple-100 text-purple-700",
-};
-
-function getFlagColor(flag: string): string {
-  return FLAG_COLORS[flag] || "bg-gray-100 text-gray-700";
-}
+type ViewMode = "single" | "diff";
 
 export default function ChapterDetailPage() {
   const { id, ch } = useParams<{ id: string; ch: string }>();
   const router = useRouter();
   const [versions, setVersions] = useState<Version[]>([]);
   const [selectedVersion, setSelectedVersion] = useState<number | null>(null);
-  const [compareVersion, setCompareVersion] = useState<number | null>(null);
+  const [viewMode, setViewMode] = useState<ViewMode>("single");
   const [loading, setLoading] = useState(true);
   const [adopting, setAdopting] = useState(false);
   const [message, setMessage] = useState("");
@@ -68,182 +60,328 @@ export default function ChapterDetailPage() {
   }
 
   const currentVersion = versions.find((v) => v.version === selectedVersion);
-  const compareVersionData = compareVersion != null ? versions.find((v) => v.version === compareVersion) : null;
+  const otherVersions = versions.filter((v) => v.version !== selectedVersion);
+  const adoptedVersion = versions.find((v) => v.is_adopted);
 
-  if (loading) return <div className="text-center py-12 text-gray-500">Loading...</div>;
+  if (loading) {
+    return (
+      <AppShell
+        crumbs={[
+          { label: "Dashboard", href: "/dashboard" },
+          { label: "Task", href: `/tasks/${id}` },
+          { label: "Chapters", href: `/tasks/${id}/chapters` },
+          { label: `Ch ${chapterNo}` },
+        ]}
+      >
+        <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+          Loading…
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
-    <div className="max-w-6xl mx-auto p-6">
-      <div className="mb-6 flex items-center gap-2">
-        <Link href={`/tasks/${id}/chapters`} className="text-gray-500 hover:text-gray-700 text-sm">
-          ← Chapters
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-800 ml-2">Chapter {chapterNo}</h1>
-      </div>
+    <AppShell
+      crumbs={[
+        { label: "Dashboard", href: "/dashboard" },
+        { label: "Task", href: `/tasks/${id}` },
+        { label: "Chapters", href: `/tasks/${id}/chapters` },
+        { label: `第 ${chapterNo} 章` },
+      ]}
+    >
+      <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Header */}
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
+          <Link href={`/tasks/${id}/chapters`} className="btn ghost">
+            <span className="mono">←</span> 返回章节列表
+          </Link>
+          <div>
+            <div
+              className="mono"
+              style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
+            >
+              Task · {id.slice(0, 16)} / Chapter Review
+            </div>
+            <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>
+              第 {chapterNo} 章
+            </h1>
+            <div className="mono" style={{ fontSize: 11, color: "var(--fg-dim)", marginTop: 4 }}>
+              {versions.length} 个版本 · is_active 版本锁定
+            </div>
+          </div>
+          <div style={{ flex: 1 }} />
+          {message && (
+            <span
+              className="pill success"
+              style={{ fontSize: 11, padding: "4px 10px" }}
+            >
+              {message}
+            </span>
+          )}
+        </div>
 
-      <div className="flex gap-6">
-        {/* Sidebar */}
-        <div className="w-56 shrink-0 space-y-3">
-          <div className="bg-white shadow-md rounded-lg p-4">
-            <h2 className="font-semibold text-gray-700 mb-3 text-sm">Versions</h2>
-            <div className="space-y-2">
-              {versions.map((v) => (
-                <div
-                  key={v.version}
-                  onClick={() => setSelectedVersion(v.version)}
-                  className={`cursor-pointer rounded-md px-3 py-2 text-sm transition-colors ${
-                    selectedVersion === v.version
-                      ? "bg-blue-100 text-blue-800 font-medium"
-                      : "hover:bg-gray-100 text-gray-700"
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <span>v{v.version}</span>
-                    {v.is_adopted && (
-                      <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded">
-                        adopted
-                      </span>
-                    )}
+        {/* 2-col layout */}
+        <div style={{ display: "flex", gap: 16, alignItems: "flex-start" }}>
+          {/* Left: version list */}
+          <div style={{ width: 220, flexShrink: 0, display: "flex", flexDirection: "column", gap: 10 }}>
+            <div className="card" style={{ overflow: "hidden" }}>
+              <div className="card-h"><span className="t">Versions · {versions.length}</span></div>
+              <div>
+                {versions.map((v) => (
+                  <div
+                    key={v.version}
+                    onClick={() => setSelectedVersion(v.version)}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                      padding: "10px 14px",
+                      borderBottom: "1px solid var(--line-soft)",
+                      cursor: "pointer",
+                      background: selectedVersion === v.version ? "var(--bg-elev2)" : "transparent",
+                    }}
+                  >
+                    <div style={{ flex: 1 }}>
+                      <div
+                        className="mono"
+                        style={{
+                          fontSize: 12,
+                          color: selectedVersion === v.version ? "var(--fg)" : "var(--fg-soft)",
+                          fontWeight: selectedVersion === v.version ? 600 : 400,
+                        }}
+                      >
+                        v{v.version}
+                        {v.is_adopted && (
+                          <span
+                            className="pill success"
+                            style={{ marginLeft: 6, fontSize: 9.5, padding: "0px 4px" }}
+                          >
+                            is_active
+                          </span>
+                        )}
+                      </div>
+                      <div className="mono" style={{ fontSize: 10, color: "var(--fg-dim)", marginTop: 2 }}>
+                        {v.word_count != null ? `${v.word_count}字` : ""}
+                        {v.flags.length > 0 ? " · " + v.flags.length + " flags" : ""}
+                      </div>
+                    </div>
                   </div>
-                  <div className="text-xs text-gray-400 mt-0.5">
-                    {v.word_count != null ? `${v.word_count.toLocaleString()} words` : ""}
-                  </div>
-                </div>
-              ))}
+                ))}
+              </div>
             </div>
 
+            {/* Adopt button */}
+            {currentVersion && !currentVersion.is_adopted && (
+              <button
+                className="btn primary"
+                onClick={() => handleAdopt(currentVersion.version)}
+                disabled={adopting}
+                style={{ width: "100%", justifyContent: "center" }}
+              >
+                {adopting ? "采用中…" : `采用 v${currentVersion.version}`}
+              </button>
+            )}
+
+            {/* Compare toggle */}
             {versions.length > 1 && (
-              <div className="mt-4 pt-3 border-t border-gray-200">
-                <label className="block text-xs font-medium text-gray-600 mb-1">Compare with:</label>
-                <select
-                  value={compareVersion ?? ""}
-                  onChange={(e) => setCompareVersion(e.target.value ? parseInt(e.target.value) : null)}
-                  className="w-full text-xs border border-gray-300 rounded px-2 py-1"
-                >
-                  <option value="">None</option>
-                  {versions
-                    .filter((v) => v.version !== selectedVersion)
-                    .map((v) => (
-                      <option key={v.version} value={v.version}>
-                        v{v.version}
-                      </option>
-                    ))}
-                </select>
-              </div>
+              <button
+                className="btn"
+                onClick={() => setViewMode(viewMode === "diff" ? "single" : "diff")}
+                style={{ width: "100%", justifyContent: "center" }}
+              >
+                {viewMode === "diff" ? "单版本视图" : "并排对比"}
+              </button>
             )}
           </div>
 
-          {currentVersion && !currentVersion.is_adopted && (
-            <button
-              onClick={() => handleAdopt(currentVersion.version)}
-              disabled={adopting}
-              className="w-full bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white text-sm font-medium py-2 rounded-md transition-colors"
-            >
-              {adopting ? "Adopting..." : "Adopt This Version"}
-            </button>
-          )}
-
-          {message && (
-            <p className="text-xs text-center text-green-700 bg-green-50 border border-green-200 rounded px-2 py-1.5">
-              {message}
-            </p>
-          )}
-        </div>
-
-        {/* Content */}
-        <div className={`flex-1 flex gap-4 ${compareVersionData ? "flex-row" : "flex-col"}`}>
-          {currentVersion && (
-            <div className={`bg-white shadow-md rounded-lg p-5 flex-1 ${compareVersionData ? "min-w-0" : ""}`}>
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="font-semibold text-gray-700">
-                  Version {currentVersion.version}
-                  {currentVersion.is_adopted && (
-                    <span className="ml-2 text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded">
-                      adopted
-                    </span>
-                  )}
-                </h3>
-                <span className="text-xs text-gray-400">
-                  {new Date(currentVersion.created_at).toLocaleString("zh-CN", { hour12: false })}
-                </span>
-              </div>
-
-              {currentVersion.flags.length > 0 && (
-                <div className="mb-3 flex flex-wrap gap-1">
-                  {currentVersion.flags.map((flag) => (
-                    <span
-                      key={flag}
-                      title={currentVersion.flag_reasons[flag]}
-                      className={`inline-flex px-2 py-0.5 rounded text-xs font-medium cursor-help ${getFlagColor(flag)}`}
-                    >
-                      {flag}
-                    </span>
+          {/* Right: content */}
+          <div style={{ flex: 1, minWidth: 0 }}>
+            {viewMode === "diff" && versions.length > 1 ? (
+              /* Side-by-side diff */
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                {[adoptedVersion || versions[0], versions[versions.length - 1]]
+                  .filter(Boolean)
+                  .map((v, idx) => (
+                    <div key={v!.version}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                        <span className={`pill ${v!.is_adopted ? "success" : "warn"}`} style={{ fontSize: 10 }}>
+                          v{v!.version} {v!.is_adopted ? "· is_active" : "· 待采用"}
+                        </span>
+                        <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
+                          {v!.word_count ?? 0}字 ·{" "}
+                          {new Date(v!.created_at).toLocaleTimeString("zh-CN", { hour12: false })}
+                        </span>
+                      </div>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          lineHeight: 1.7,
+                          color: "var(--fg-soft)",
+                          background: idx === 1
+                            ? "color-mix(in oklch, var(--accent) 4%, var(--bg))"
+                            : "var(--bg)",
+                          border: idx === 1
+                            ? "1px solid color-mix(in oklch, var(--accent) 30%, transparent)"
+                            : "1px solid var(--line-soft)",
+                          borderRadius: 4,
+                          padding: 12,
+                          maxHeight: 500,
+                          overflow: "auto",
+                          whiteSpace: "pre-wrap",
+                          fontFamily: "var(--font-mono)",
+                        }}
+                      >
+                        {v!.content || "（内容为空）"}
+                      </div>
+                      {!v!.is_adopted && (
+                        <div style={{ marginTop: 8 }}>
+                          <button
+                            className="btn sm primary"
+                            onClick={() => handleAdopt(v!.version)}
+                            disabled={adopting}
+                          >
+                            {adopting ? "采用中…" : `采用 v${v!.version} 为 is_active`}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   ))}
-                </div>
-              )}
-
-              {Object.keys(currentVersion.flag_reasons).length > 0 && (
-                <div className="mb-3 bg-yellow-50 border border-yellow-200 rounded-md p-3 text-xs text-yellow-800 space-y-1">
-                  {Object.entries(currentVersion.flag_reasons).map(([flag, reason]) => (
-                    <p key={flag}>
-                      <span className="font-medium">{flag}:</span> {reason}
-                    </p>
-                  ))}
-                </div>
-              )}
-
-              <div className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed border-t border-gray-100 pt-3">
-                {currentVersion.content}
               </div>
-            </div>
-          )}
-
-          {compareVersionData && (
-            <div className="bg-white shadow-md rounded-lg p-5 flex-1 min-w-0">
-              <div className="flex items-center justify-between mb-3">
-                <h3 className="font-semibold text-gray-700">
-                  Version {compareVersionData.version}
-                  {compareVersionData.is_adopted && (
-                    <span className="ml-2 text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded">
-                      adopted
-                    </span>
-                  )}
-                </h3>
-                <span className="text-xs text-gray-400">
-                  {new Date(compareVersionData.created_at).toLocaleString("zh-CN", { hour12: false })}
-                </span>
-              </div>
-
-              {compareVersionData.flags.length > 0 && (
-                <div className="mb-3 flex flex-wrap gap-1">
-                  {compareVersionData.flags.map((flag) => (
-                    <span
-                      key={flag}
-                      className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${getFlagColor(flag)}`}
-                    >
-                      {flag}
-                    </span>
-                  ))}
+            ) : currentVersion ? (
+              /* Single version */
+              <div className="card">
+                <div className="card-h">
+                  <span className="t">
+                    第 {chapterNo} 章 · v{currentVersion.version}
+                    {currentVersion.is_adopted && (
+                      <span className="pill success" style={{ marginLeft: 8, fontSize: 10 }}>
+                        is_active
+                      </span>
+                    )}
+                  </span>
+                  <div className="spacer" />
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
+                    {currentVersion.word_count ?? 0}字 ·{" "}
+                    {new Date(currentVersion.created_at).toLocaleString("zh-CN", { hour12: false })}
+                  </span>
                 </div>
-              )}
 
-              <div className="text-sm text-gray-700 whitespace-pre-wrap leading-relaxed border-t border-gray-100 pt-3">
-                {compareVersionData.content}
-              </div>
+                {/* Flags */}
+                {currentVersion.flags.length > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      borderBottom: "1px solid var(--line)",
+                      display: "flex",
+                      flexWrap: "wrap",
+                      gap: 6,
+                    }}
+                  >
+                    {currentVersion.flags.map((flag) => (
+                      <span
+                        key={flag}
+                        title={currentVersion.flag_reasons[flag]}
+                        className="pill warn"
+                        style={{ fontSize: 10 }}
+                      >
+                        {flag}
+                      </span>
+                    ))}
+                  </div>
+                )}
 
-              <div className="mt-4">
-                <button
-                  onClick={() => handleAdopt(compareVersionData.version)}
-                  disabled={adopting || compareVersionData.is_adopted}
-                  className="bg-green-600 hover:bg-green-700 disabled:bg-green-400 text-white text-sm font-medium px-4 py-1.5 rounded-md transition-colors"
+                {/* Flag reasons */}
+                {Object.keys(currentVersion.flag_reasons).length > 0 && (
+                  <div
+                    style={{
+                      padding: "10px 14px",
+                      borderBottom: "1px solid var(--line)",
+                      background: "color-mix(in oklch, var(--warn) 5%, var(--bg))",
+                    }}
+                  >
+                    {Object.entries(currentVersion.flag_reasons).map(([flag, reason]) => (
+                      <div
+                        key={flag}
+                        className="mono"
+                        style={{ fontSize: 10.5, color: "var(--warn)", marginBottom: 2 }}
+                      >
+                        <span style={{ color: "var(--fg-mute)" }}>{flag}: </span>
+                        {reason}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {/* Content */}
+                <div
+                  className="card-b"
+                  style={{
+                    fontSize: 13,
+                    lineHeight: 1.75,
+                    color: "var(--fg)",
+                    maxHeight: 500,
+                    overflow: "auto",
+                    whiteSpace: "pre-wrap",
+                  }}
                 >
-                  {compareVersionData.is_adopted ? "Already Adopted" : "Adopt This Version"}
-                </button>
+                  {currentVersion.content || "（内容为空）"}
+                </div>
+
+                <div className="divider" />
+                <div
+                  className="card-b"
+                  style={{ display: "flex", gap: 10, alignItems: "center" }}
+                >
+                  <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
+                    字数 {currentVersion.word_count ?? 0}
+                    {currentVersion.flags.length > 0
+                      ? " · " + currentVersion.flags.join(" · ")
+                      : " · 无标记"}
+                  </span>
+                  <div style={{ flex: 1 }} />
+                  {otherVersions.length > 0 && (
+                    <div className="seg" style={{ fontSize: 11 }}>
+                      <button
+                        className={selectedVersion === currentVersion.version ? "on" : ""}
+                        onClick={() => setSelectedVersion(currentVersion.version)}
+                      >
+                        v{currentVersion.version}
+                        {currentVersion.is_adopted ? " · is_active" : ""}
+                      </button>
+                      {otherVersions.map((v) => (
+                        <button
+                          key={v.version}
+                          className={selectedVersion === v.version ? "on" : ""}
+                          onClick={() => setSelectedVersion(v.version)}
+                        >
+                          v{v.version}
+                          {v.is_adopted ? " · is_active" : ""}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                  {!currentVersion.is_adopted && (
+                    <button
+                      className="btn sm primary"
+                      onClick={() => handleAdopt(currentVersion.version)}
+                      disabled={adopting}
+                    >
+                      {adopting ? "采用中…" : `采用 v${currentVersion.version} 为 is_active`}
+                    </button>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            ) : (
+              <div
+                className="card"
+                style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontSize: 12 }}
+              >
+                No versions available.
+              </div>
+            )}
+          </div>
         </div>
       </div>
-    </div>
+    </AppShell>
   );
 }

@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { api } from "@/lib/api";
+import AppShell from "@/components/AppShell";
 
 interface ModelPlan {
   id: string;
@@ -34,6 +34,7 @@ export default function AdminModelPlansPage() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [showForm, setShowForm] = useState(false);
 
   async function loadPlans() {
     const res = await api.getModelPlans();
@@ -66,6 +67,7 @@ export default function AdminModelPlansPage() {
       if (res.ok) {
         setSuccess("Model plan created successfully.");
         setForm(EMPTY_FORM);
+        setShowForm(false);
         await loadPlans();
       } else {
         const data = await res.json().catch(() => ({}));
@@ -89,86 +91,140 @@ export default function AdminModelPlansPage() {
   ];
 
   return (
-    <div className="max-w-5xl mx-auto p-6">
-      <div className="mb-6 flex items-center gap-2">
-        <Link href="/dashboard" className="text-gray-500 hover:text-gray-700 text-sm">
-          ← Dashboard
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-800 ml-2">Admin — Model Plans</h1>
-        <Link
-          href="/admin/users"
-          className="ml-auto text-sm text-blue-600 hover:underline"
-        >
-          Users →
-        </Link>
-      </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Plans list */}
-        <div className="bg-white shadow-md rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-200">
-            <h2 className="font-semibold text-gray-700">Existing Plans</h2>
+    <AppShell
+      crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Admin" }, { label: "模型方案" }]}
+    >
+      <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Header */}
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 16 }}>
+          <div>
+            <div
+              className="mono"
+              style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
+            >
+              Admin / Model Plans
+            </div>
+            <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>模型方案</h1>
           </div>
-          {loading ? (
-            <div className="p-4 text-gray-400 text-sm">Loading...</div>
-          ) : plans.length === 0 ? (
-            <div className="p-4 text-gray-400 text-sm">No model plans yet.</div>
-          ) : (
-            <div className="divide-y divide-gray-100">
-              {plans.map((plan) => (
-                <div key={plan.id} className="px-4 py-3 text-sm">
-                  <div className="font-medium text-gray-800 mb-1">{plan.plan_name}</div>
-                  <div className="text-xs text-gray-500 space-y-0.5">
-                    <p><span className="font-medium">B:</span> {plan.stage_b_primary}{plan.stage_b_fallback ? ` / ${plan.stage_b_fallback}` : ""}</p>
-                    <p><span className="font-medium">C/D:</span> {plan.stage_cd_primary}{plan.stage_cd_fallback ? ` / ${plan.stage_cd_fallback}` : ""}</p>
-                    <p><span className="font-medium">E:</span> {plan.stage_e_primary}{plan.stage_e_fallback ? ` / ${plan.stage_e_fallback}` : ""}</p>
+          <div style={{ flex: 1 }} />
+          <button className="btn primary" onClick={() => setShowForm(!showForm)}>
+            {showForm ? "取消" : "+ 新建方案"}
+          </button>
+        </div>
+
+        {/* Create form */}
+        {showForm && (
+          <div className="card">
+            <div className="card-h">
+              <span className="t">新建模型方案</span>
+            </div>
+            <div className="card-b">
+              <form onSubmit={handleCreate} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+                {fields.map(({ key, label, required }) => (
+                  <div key={key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                    <label
+                      className="mono"
+                      style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
+                    >
+                      {label}
+                      {required && <span style={{ color: "var(--danger)", marginLeft: 2 }}>*</span>}
+                    </label>
+                    <input
+                      type="text"
+                      required={required}
+                      value={form[key]}
+                      onChange={(e) => handleChange(key, e.target.value)}
+                      className="input"
+                      placeholder={required ? label : `${label} (optional)`}
+                    />
+                  </div>
+                ))}
+
+                <div
+                  style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}
+                >
+                  {error && (
+                    <div className="pill danger" style={{ padding: "8px 10px", fontSize: 11, whiteSpace: "normal" }}>
+                      {error}
+                    </div>
+                  )}
+                  {success && (
+                    <div className="pill success" style={{ padding: "8px 10px", fontSize: 11 }}>
+                      {success}
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                    <button type="button" className="btn" onClick={() => setShowForm(false)}>
+                      取消
+                    </button>
+                    <button type="submit" className="btn primary" disabled={creating}>
+                      {creating ? "创建中…" : "创建方案"}
+                    </button>
                   </div>
                 </div>
-              ))}
+              </form>
             </div>
+          </div>
+        )}
+
+        {/* Plans table */}
+        <div className="card" style={{ overflow: "hidden" }}>
+          {loading ? (
+            <div
+              style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}
+            >
+              Loading…
+            </div>
+          ) : (
+            <table className="tbl">
+              <thead>
+                <tr>
+                  <th>Plan</th>
+                  <th>B 主 / 兜底</th>
+                  <th>C·D 主 / 兜底</th>
+                  <th>E 主 / 兜底</th>
+                  <th style={{ width: 100 }}>创建时间</th>
+                </tr>
+              </thead>
+              <tbody>
+                {plans.length === 0 && (
+                  <tr>
+                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--fg-mute)" }}>
+                      暂无模型方案
+                    </td>
+                  </tr>
+                )}
+                {plans.map((plan) => (
+                  <tr key={plan.id} style={{ cursor: "default" }} onClick={(e) => e.stopPropagation()}>
+                    <td style={{ color: "var(--fg)", fontWeight: 500 }}>{plan.plan_name}</td>
+                    <td className="mono" style={{ fontSize: 11 }}>
+                      {plan.stage_b_primary}
+                      {plan.stage_b_fallback ? (
+                        <span style={{ color: "var(--fg-dim)" }}> / {plan.stage_b_fallback}</span>
+                      ) : ""}
+                    </td>
+                    <td className="mono" style={{ fontSize: 11 }}>
+                      {plan.stage_cd_primary}
+                      {plan.stage_cd_fallback ? (
+                        <span style={{ color: "var(--fg-dim)" }}> / {plan.stage_cd_fallback}</span>
+                      ) : ""}
+                    </td>
+                    <td className="mono" style={{ fontSize: 11 }}>
+                      {plan.stage_e_primary}
+                      {plan.stage_e_fallback ? (
+                        <span style={{ color: "var(--fg-dim)" }}> / {plan.stage_e_fallback}</span>
+                      ) : ""}
+                    </td>
+                    <td className="mono tnum" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
+                      {new Date(plan.created_at).toLocaleDateString("zh-CN")}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           )}
         </div>
-
-        {/* Create plan form */}
-        <div className="bg-white shadow-md rounded-lg p-5">
-          <h2 className="font-semibold text-gray-700 mb-4">Create New Plan</h2>
-          <form onSubmit={handleCreate} className="space-y-3">
-            {fields.map(({ key, label, required }) => (
-              <div key={key}>
-                <label className="block text-sm font-medium text-gray-600 mb-1">
-                  {label}{required && <span className="text-red-500 ml-0.5">*</span>}
-                </label>
-                <input
-                  type="text"
-                  required={required}
-                  value={form[key]}
-                  onChange={(e) => handleChange(key, e.target.value)}
-                  className="w-full border border-gray-300 rounded-md px-3 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                  placeholder={required ? label : `${label} (optional)`}
-                />
-              </div>
-            ))}
-
-            {error && (
-              <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
-                {error}
-              </p>
-            )}
-            {success && (
-              <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-md px-3 py-2">
-                {success}
-              </p>
-            )}
-            <button
-              type="submit"
-              disabled={creating}
-              className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium py-2 rounded-md text-sm transition-colors"
-            >
-              {creating ? "Creating..." : "Create Plan"}
-            </button>
-          </form>
-        </div>
       </div>
-    </div>
+    </AppShell>
   );
 }

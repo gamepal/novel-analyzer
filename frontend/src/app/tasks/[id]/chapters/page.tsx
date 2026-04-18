@@ -1,8 +1,9 @@
 "use client";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { api } from "@/lib/api";
+import AppShell from "@/components/AppShell";
 
 interface Chapter {
   chapter_no: number;
@@ -12,22 +13,18 @@ interface Chapter {
   flags: string[];
 }
 
-const STATUS_COLORS: Record<string, string> = {
-  ADOPTED: "bg-green-100 text-green-800",
-  PENDING: "bg-gray-100 text-gray-800",
-  FLAGGED: "bg-yellow-100 text-yellow-800",
-  FAILED: "bg-red-100 text-red-800",
-};
+type FilterKey = "all" | "flagged" | "done" | "pending";
 
-const FLAG_COLORS: Record<string, string> = {
-  LENGTH_SHORT: "bg-orange-100 text-orange-700",
-  LENGTH_LONG: "bg-orange-100 text-orange-700",
-  QUALITY_LOW: "bg-red-100 text-red-700",
-  COHERENCE: "bg-purple-100 text-purple-700",
-};
+function getChapterDot(status: string): string {
+  if (status === "ADOPTED" || status === "done") return "var(--ok)";
+  if (status === "FLAGGED" || status === "flagged") return "var(--warn)";
+  if (status === "FAILED") return "var(--danger)";
+  if (status === "PENDING" || status === "pending") return "var(--fg-dim)";
+  return "var(--accent)";
+}
 
-function getFlagColor(flag: string): string {
-  return FLAG_COLORS[flag] || "bg-gray-100 text-gray-700";
+function normalizeStatus(status: string): string {
+  return status.toLowerCase();
 }
 
 export default function ChaptersPage() {
@@ -35,12 +32,16 @@ export default function ChaptersPage() {
   const router = useRouter();
   const [chapters, setChapters] = useState<Chapter[]>([]);
   const [loading, setLoading] = useState(true);
+  const [filter, setFilter] = useState<FilterKey>("all");
+  const [selectedCh, setSelectedCh] = useState<number | null>(null);
 
   useEffect(() => {
     api.getChapters(id).then(async (res) => {
       if (res.ok) {
         const data = await res.json();
-        setChapters(Array.isArray(data) ? data : data.items ?? []);
+        const chs: Chapter[] = Array.isArray(data) ? data : data.items ?? [];
+        setChapters(chs);
+        if (chs.length > 0) setSelectedCh(chs[0].chapter_no);
       } else if (res.status === 401) {
         router.push("/login");
       }
@@ -48,70 +49,267 @@ export default function ChaptersPage() {
     });
   }, [id, router]);
 
-  if (loading) return <div className="text-center py-12 text-gray-500">Loading...</div>;
+  const stats = useMemo(() => ({
+    done: chapters.filter((c) => c.status === "ADOPTED" || normalizeStatus(c.status) === "done").length,
+    flagged: chapters.filter((c) => c.status === "FLAGGED" || normalizeStatus(c.status) === "flagged").length,
+    pending: chapters.filter((c) => c.status === "PENDING" || normalizeStatus(c.status) === "pending").length,
+  }), [chapters]);
+
+  const filtered = useMemo(() => {
+    if (filter === "flagged") return chapters.filter((c) => c.status === "FLAGGED" || normalizeStatus(c.status) === "flagged");
+    if (filter === "done") return chapters.filter((c) => c.status === "ADOPTED" || normalizeStatus(c.status) === "done");
+    if (filter === "pending") return chapters.filter((c) => c.status === "PENDING" || normalizeStatus(c.status) === "pending");
+    return chapters;
+  }, [filter, chapters]);
+
+  const cur = selectedCh != null ? chapters.find((c) => c.chapter_no === selectedCh) : null;
+
+  if (loading) {
+    return (
+      <AppShell crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Task", href: `/tasks/${id}` }, { label: "章节审核" }]}>
+        <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
+          Loading…
+        </div>
+      </AppShell>
+    );
+  }
 
   return (
-    <div className="max-w-5xl mx-auto p-6">
-      <div className="mb-6 flex items-center gap-2">
-        <Link href={`/tasks/${id}`} className="text-gray-500 hover:text-gray-700 text-sm">
-          ← Task Detail
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-800 ml-2">Chapter Review</h1>
-      </div>
+    <AppShell
+      crumbs={[
+        { label: "Dashboard", href: "/dashboard" },
+        { label: "Task", href: `/tasks/${id}` },
+        { label: "章节审核" },
+      ]}
+    >
+      <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Header */}
+        <div style={{ display: "flex", alignItems: "flex-start", gap: 14 }}>
+          <Link href={`/tasks/${id}`} className="btn ghost">
+            <span className="mono">←</span> 返回任务
+          </Link>
+          <div>
+            <div
+              className="mono"
+              style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
+            >
+              Task · {id.slice(0, 16)} / Chapter Review
+            </div>
+            <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>章节审核</h1>
+            <div className="mono" style={{ fontSize: 11, color: "var(--fg-dim)", marginTop: 4 }}>
+              {chapters.length} 章 · is_active 版本锁定 · 采用 / 回滚写入 audit_logs
+            </div>
+          </div>
+          <div style={{ flex: 1 }} />
+          <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+            <span className="pill success" style={{ fontSize: 10.5 }}>
+              <span className="dot" />{stats.done} done
+            </span>
+            <span className="pill warn" style={{ fontSize: 10.5 }}>
+              <span className="dot" />{stats.flagged} flagged
+            </span>
+            <span className="pill neutral" style={{ fontSize: 10.5 }}>
+              <span className="dot" />{stats.pending} pending
+            </span>
+          </div>
+        </div>
 
-      <div className="bg-white shadow-md rounded-lg overflow-hidden">
-        <table className="w-full text-sm">
-          <thead className="bg-gray-50 border-b border-gray-200">
-            <tr>
-              <th className="text-left px-4 py-3 font-medium text-gray-600 w-16">Ch #</th>
-              <th className="text-left px-4 py-3 font-medium text-gray-600">Title</th>
-              <th className="text-right px-4 py-3 font-medium text-gray-600 w-24">Words</th>
-              <th className="text-left px-4 py-3 font-medium text-gray-600 w-28">Status</th>
-              <th className="text-left px-4 py-3 font-medium text-gray-600">Flags</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {chapters.length === 0 && (
-              <tr>
-                <td colSpan={5} className="text-center py-8 text-gray-400">No chapters found.</td>
-              </tr>
-            )}
-            {chapters.map((ch) => (
-              <tr key={ch.chapter_no} className="hover:bg-gray-50 transition-colors">
-                <td className="px-4 py-3 font-mono text-gray-500">{ch.chapter_no}</td>
-                <td className="px-4 py-3">
-                  <Link
-                    href={`/tasks/${id}/chapters/${ch.chapter_no}`}
-                    className="text-blue-600 hover:underline"
-                  >
-                    {ch.title || `Chapter ${ch.chapter_no}`}
-                  </Link>
-                </td>
-                <td className="px-4 py-3 text-right text-gray-600">
-                  {ch.word_count != null ? ch.word_count.toLocaleString() : "—"}
-                </td>
-                <td className="px-4 py-3">
-                  <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_COLORS[ch.status] || "bg-gray-100 text-gray-800"}`}>
-                    {ch.status}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <div className="flex flex-wrap gap-1">
-                    {ch.flags.map((flag) => (
-                      <span
-                        key={flag}
-                        className={`inline-flex px-2 py-0.5 rounded text-xs font-medium ${getFlagColor(flag)}`}
-                      >
-                        {flag}
-                      </span>
-                    ))}
-                  </div>
-                </td>
-              </tr>
+        {/* Filter bar */}
+        <div style={{ display: "flex", gap: 14, alignItems: "center" }}>
+          <div
+            style={{
+              display: "flex",
+              gap: 2,
+              background: "var(--bg-elev)",
+              border: "1px solid var(--line)",
+              borderRadius: 4,
+              padding: 2,
+            }}
+          >
+            {(
+              [
+                ["all", `全部 ${chapters.length}`],
+                ["flagged", "flagged"],
+                ["done", "done"],
+                ["pending", "pending"],
+              ] as [FilterKey, string][]
+            ).map(([k, l]) => (
+              <button
+                key={k}
+                className="btn ghost sm"
+                onClick={() => setFilter(k)}
+                style={{
+                  background: filter === k ? "var(--bg-hover)" : "transparent",
+                  color: filter === k ? "var(--fg)" : "var(--fg-mute)",
+                  border: "none",
+                }}
+              >
+                {l}
+              </button>
             ))}
-          </tbody>
-        </table>
+          </div>
+          <div style={{ flex: 1 }} />
+          <span className="mono" style={{ fontSize: 11, color: "var(--fg-dim)" }}>
+            共显示 {filtered.length} 章
+          </span>
+        </div>
+
+        {/* 2-col layout */}
+        <div style={{ display: "grid", gridTemplateColumns: "300px 1fr", gap: 16, alignItems: "start" }}>
+          {/* Left: chapter list */}
+          <div
+            className="card"
+            style={{ overflow: "hidden", maxHeight: "70vh", display: "flex", flexDirection: "column" }}
+          >
+            <div className="card-h">
+              <span className="t">Chapters · {filtered.length}</span>
+            </div>
+            <div style={{ overflow: "auto", flex: 1 }}>
+              {filtered.length === 0 && (
+                <div
+                  style={{ padding: 20, textAlign: "center", color: "var(--fg-mute)", fontSize: 12 }}
+                >
+                  No chapters found.
+                </div>
+              )}
+              {filtered.map((c) => {
+                const dotColor = getChapterDot(c.status);
+                const isSelected = c.chapter_no === selectedCh;
+                return (
+                  <div
+                    key={c.chapter_no}
+                    onClick={() => setSelectedCh(c.chapter_no)}
+                    style={{
+                      display: "grid",
+                      gridTemplateColumns: "14px 36px 1fr auto",
+                      gap: 10,
+                      padding: "8px 14px",
+                      borderBottom: "1px solid var(--line-soft)",
+                      cursor: "pointer",
+                      background: isSelected ? "var(--bg-elev2)" : "transparent",
+                      alignItems: "center",
+                    }}
+                  >
+                    <span
+                      style={{
+                        width: 6,
+                        height: 6,
+                        borderRadius: "50%",
+                        background: dotColor,
+                        display: "inline-block",
+                      }}
+                    />
+                    <span
+                      className="mono tnum"
+                      style={{ fontSize: 11, color: "var(--fg-mute)" }}
+                    >
+                      {String(c.chapter_no).padStart(2, "0")}
+                    </span>
+                    <div style={{ minWidth: 0 }}>
+                      <div
+                        style={{
+                          fontSize: 12.5,
+                          color: "var(--fg)",
+                          whiteSpace: "nowrap",
+                          overflow: "hidden",
+                          textOverflow: "ellipsis",
+                        }}
+                      >
+                        {c.title || `Chapter ${c.chapter_no}`}
+                      </div>
+                      <div
+                        className="mono"
+                        style={{ fontSize: 10, color: "var(--fg-dim)", marginTop: 1 }}
+                      >
+                        {c.word_count != null ? `${c.word_count}字` : ""}
+                        {c.flags.length > 0 ? " · " + c.flags[0] : ""}
+                      </div>
+                    </div>
+                    {c.flags.length > 0 && (
+                      <span className="pill warn" style={{ fontSize: 9.5, padding: "1px 5px" }}>
+                        FLAG
+                      </span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right: inspector */}
+          {cur ? (
+            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+              {/* Chapter detail card */}
+              <div className="card">
+                <div className="card-h">
+                  <span className="t">
+                    第 {String(cur.chapter_no).padStart(2, "0")} 章 · {cur.title || "无标题"}
+                  </span>
+                  <div className="spacer" />
+                  <Link
+                    href={`/tasks/${id}/chapters/${cur.chapter_no}`}
+                    className="btn sm primary"
+                  >
+                    打开审核 →
+                  </Link>
+                </div>
+                <div className="card-b">
+                  <dl className="kv">
+                    <dt>Chapter</dt>
+                    <dd className="mono tnum">{cur.chapter_no}</dd>
+                    <dt>Title</dt>
+                    <dd>{cur.title || "—"}</dd>
+                    <dt>Words</dt>
+                    <dd className="mono tnum">{cur.word_count != null ? cur.word_count.toLocaleString() : "—"}</dd>
+                    <dt>Status</dt>
+                    <dd>
+                      <span
+                        style={{
+                          display: "inline-flex",
+                          alignItems: "center",
+                          gap: 5,
+                        }}
+                      >
+                        <span
+                          style={{
+                            width: 6,
+                            height: 6,
+                            borderRadius: "50%",
+                            background: getChapterDot(cur.status),
+                            display: "inline-block",
+                          }}
+                        />
+                        <span className="mono" style={{ fontSize: 11 }}>{cur.status}</span>
+                      </span>
+                    </dd>
+                    {cur.flags.length > 0 && (
+                      <>
+                        <dt>Flags</dt>
+                        <dd>
+                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                            {cur.flags.map((f) => (
+                              <span key={f} className="pill warn" style={{ fontSize: 10 }}>
+                                {f}
+                              </span>
+                            ))}
+                          </div>
+                        </dd>
+                      </>
+                    )}
+                  </dl>
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div
+              className="card"
+              style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontSize: 12 }}
+            >
+              Select a chapter to inspect
+            </div>
+          )}
+        </div>
       </div>
-    </div>
+    </AppShell>
   );
 }

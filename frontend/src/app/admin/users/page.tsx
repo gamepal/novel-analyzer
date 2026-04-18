@@ -1,8 +1,8 @@
 "use client";
 import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
 import { api } from "@/lib/api";
+import AppShell from "@/components/AppShell";
 
 interface User {
   id: string;
@@ -21,6 +21,7 @@ export default function AdminUsersPage() {
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [showForm, setShowForm] = useState(false);
 
   async function loadUsers() {
     const res = await api.getUsers();
@@ -47,6 +48,7 @@ export default function AdminUsersPage() {
         setEmail("");
         setPassword("");
         setRole("user");
+        setShowForm(false);
         await loadUsers();
       } else {
         const data = await res.json().catch(() => ({}));
@@ -60,54 +62,155 @@ export default function AdminUsersPage() {
   }
 
   return (
-    <div className="max-w-4xl mx-auto p-6">
-      <div className="mb-6 flex items-center gap-2">
-        <Link href="/dashboard" className="text-gray-500 hover:text-gray-700 text-sm">
-          ← Dashboard
-        </Link>
-        <h1 className="text-2xl font-bold text-gray-800 ml-2">Admin — Users</h1>
-        <Link
-          href="/admin/model-plans"
-          className="ml-auto text-sm text-blue-600 hover:underline"
-        >
-          Model Plans →
-        </Link>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-        {/* User list */}
-        <div className="bg-white shadow-md rounded-lg overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-200">
-            <h2 className="font-semibold text-gray-700">All Users</h2>
+    <AppShell
+      crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Admin" }, { label: "用户管理" }]}
+    >
+      <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>
+        {/* Header */}
+        <div style={{ display: "flex", alignItems: "flex-end", gap: 16 }}>
+          <div>
+            <div
+              className="mono"
+              style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
+            >
+              Admin / Users
+            </div>
+            <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>用户管理</h1>
           </div>
+          <div style={{ flex: 1 }} />
+          <button className="btn primary" onClick={() => setShowForm(!showForm)}>
+            {showForm ? "取消" : "+ 新建用户"}
+          </button>
+        </div>
+
+        {/* Create user form */}
+        {showForm && (
+          <div className="card">
+            <div className="card-h">
+              <span className="t">新建用户</span>
+            </div>
+            <div className="card-b">
+              <form
+                onSubmit={handleCreate}
+                style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}
+              >
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <label
+                    className="mono"
+                    style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
+                    htmlFor="new-email"
+                  >
+                    Email <span style={{ color: "var(--danger)" }}>*</span>
+                  </label>
+                  <input
+                    id="new-email"
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="input"
+                    placeholder="user@example.com"
+                  />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <label
+                    className="mono"
+                    style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
+                    htmlFor="new-password"
+                  >
+                    Password <span style={{ color: "var(--danger)" }}>*</span>
+                  </label>
+                  <input
+                    id="new-password"
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="input"
+                    placeholder="••••••••"
+                  />
+                </div>
+                <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+                  <label
+                    className="mono"
+                    style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
+                    htmlFor="new-role"
+                  >
+                    Role
+                  </label>
+                  <select
+                    id="new-role"
+                    value={role}
+                    onChange={(e) => setRole(e.target.value)}
+                    className="input"
+                    style={{ background: "var(--bg-elev)" }}
+                  >
+                    <option value="user">user</option>
+                    <option value="admin">admin</option>
+                  </select>
+                </div>
+
+                <div
+                  style={{ gridColumn: "1 / -1", display: "flex", flexDirection: "column", gap: 8, marginTop: 4 }}
+                >
+                  {error && (
+                    <div className="pill danger" style={{ padding: "8px 10px", fontSize: 11, whiteSpace: "normal" }}>
+                      {error}
+                    </div>
+                  )}
+                  {success && (
+                    <div className="pill success" style={{ padding: "8px 10px", fontSize: 11 }}>
+                      {success}
+                    </div>
+                  )}
+                  <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+                    <button type="button" className="btn" onClick={() => setShowForm(false)}>
+                      取消
+                    </button>
+                    <button type="submit" className="btn primary" disabled={creating}>
+                      {creating ? "创建中…" : "创建用户"}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* Users table */}
+        <div className="card" style={{ overflow: "hidden" }}>
           {loading ? (
-            <div className="p-4 text-gray-400 text-sm">Loading...</div>
+            <div
+              style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}
+            >
+              Loading…
+            </div>
           ) : (
-            <table className="w-full text-sm">
-              <thead className="bg-gray-50 border-b border-gray-200">
+            <table className="tbl">
+              <thead>
                 <tr>
-                  <th className="text-left px-4 py-2 font-medium text-gray-600">Email</th>
-                  <th className="text-left px-4 py-2 font-medium text-gray-600">Role</th>
-                  <th className="text-left px-4 py-2 font-medium text-gray-600">Created</th>
+                  <th>Email</th>
+                  <th style={{ width: 120 }}>Role</th>
+                  <th style={{ width: 160 }}>Created</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-100">
+              <tbody>
                 {users.length === 0 && (
                   <tr>
-                    <td colSpan={3} className="text-center py-4 text-gray-400">No users.</td>
+                    <td colSpan={3} style={{ textAlign: "center", padding: 40, color: "var(--fg-mute)" }}>
+                      暂无用户
+                    </td>
                   </tr>
                 )}
                 {users.map((u) => (
-                  <tr key={u.id} className="hover:bg-gray-50">
-                    <td className="px-4 py-2 text-gray-800">{u.email}</td>
-                    <td className="px-4 py-2">
-                      <span className={`inline-flex px-2 py-0.5 rounded-full text-xs font-medium ${
-                        u.role === "admin" ? "bg-purple-100 text-purple-800" : "bg-gray-100 text-gray-700"
-                      }`}>
+                  <tr key={u.id} style={{ cursor: "default" }} onClick={(e) => e.stopPropagation()}>
+                    <td style={{ color: "var(--fg)" }}>{u.email}</td>
+                    <td>
+                      <span className={`pill ${u.role === "admin" ? "active" : "neutral"}`}>
                         {u.role}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-gray-400 text-xs">
+                    <td className="mono tnum" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
                       {new Date(u.created_at).toLocaleDateString("zh-CN")}
                     </td>
                   </tr>
@@ -116,73 +219,7 @@ export default function AdminUsersPage() {
             </table>
           )}
         </div>
-
-        {/* Create user form */}
-        <div className="bg-white shadow-md rounded-lg p-5">
-          <h2 className="font-semibold text-gray-700 mb-4">Create New User</h2>
-          <form onSubmit={handleCreate} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1" htmlFor="new-email">
-                Email
-              </label>
-              <input
-                id="new-email"
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="user@example.com"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1" htmlFor="new-password">
-                Password
-              </label>
-              <input
-                id="new-password"
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="••••••••"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-600 mb-1" htmlFor="new-role">
-                Role
-              </label>
-              <select
-                id="new-role"
-                value={role}
-                onChange={(e) => setRole(e.target.value)}
-                className="w-full border border-gray-300 rounded-md px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-              >
-                <option value="user">user</option>
-                <option value="admin">admin</option>
-              </select>
-            </div>
-            {error && (
-              <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
-                {error}
-              </p>
-            )}
-            {success && (
-              <p className="text-sm text-green-700 bg-green-50 border border-green-200 rounded-md px-3 py-2">
-                {success}
-              </p>
-            )}
-            <button
-              type="submit"
-              disabled={creating}
-              className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium py-2 rounded-md text-sm transition-colors"
-            >
-              {creating ? "Creating..." : "Create User"}
-            </button>
-          </form>
-        </div>
       </div>
-    </div>
+    </AppShell>
   );
 }

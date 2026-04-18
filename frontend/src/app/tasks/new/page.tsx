@@ -1,12 +1,16 @@
 "use client";
-import { useState, useRef, DragEvent, ChangeEvent } from "react";
+import { useState, useRef, DragEvent, ChangeEvent, useEffect } from "react";
 import { useRouter } from "next/navigation";
-import { useEffect } from "react";
+import Link from "next/link";
 import { api } from "@/lib/api";
+import AppShell from "@/components/AppShell";
 
 interface ModelPlan {
   id: string;
   plan_name: string;
+  stage_b_primary?: string;
+  stage_cd_primary?: string;
+  stage_e_primary?: string;
 }
 
 export default function NewTaskPage() {
@@ -77,85 +81,197 @@ export default function NewTaskPage() {
   }
 
   return (
-    <div className="max-w-xl mx-auto p-6">
-      <div className="mb-6 flex items-center gap-2">
-        <button onClick={() => router.back()} className="text-gray-500 hover:text-gray-700 text-sm">
-          ← Back
-        </button>
-        <h1 className="text-2xl font-bold text-gray-800">New Analysis Task</h1>
-      </div>
-
-      <div className="bg-white shadow-md rounded-lg p-6 space-y-6">
-        {/* Drop zone */}
+    <AppShell crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "上传任务" }]}>
+      <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16, maxWidth: 900 }}>
+        {/* Header */}
         <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2">Novel File (.txt, max 5 MB)</label>
+          <Link href="/dashboard" className="btn ghost">
+            <span className="mono">←</span> 返回
+          </Link>
           <div
-            onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={onDrop}
-            onClick={() => inputRef.current?.click()}
-            className={`border-2 border-dashed rounded-lg p-8 text-center cursor-pointer transition-colors ${
-              dragging ? "border-blue-500 bg-blue-50" : "border-gray-300 hover:border-blue-400 hover:bg-gray-50"
-            }`}
+            className="mono"
+            style={{
+              fontSize: 10.5,
+              letterSpacing: "0.12em",
+              color: "var(--fg-mute)",
+              textTransform: "uppercase",
+              marginTop: 10,
+            }}
           >
-            <input
-              ref={inputRef}
-              type="file"
-              accept=".txt"
-              className="hidden"
-              onChange={onInputChange}
-            />
-            {file ? (
-              <div className="text-green-700 font-medium">
-                <p className="text-lg">{file.name}</p>
-                <p className="text-sm text-gray-500 mt-1">{(file.size / 1024).toFixed(1)} KB</p>
+            Workspace / Upload
+          </div>
+          <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>上传任务</h1>
+          <div style={{ fontSize: 12, color: "var(--fg-mute)", marginTop: 4 }}>
+            TXT 单文件 ≤ 5MB · 5,000–1,000,000 字 · UTF-8 自动转码 · 模型方案启动后冻结
+          </div>
+        </div>
+
+        {/* Drop zone */}
+        <div
+          className="card"
+          style={{
+            padding: 30,
+            borderStyle: "dashed",
+            textAlign: "center",
+            cursor: "pointer",
+            background: dragging
+              ? "color-mix(in oklch, var(--accent) 5%, var(--bg-elev))"
+              : "var(--bg-elev)",
+            borderColor: dragging ? "var(--accent)" : "var(--line)",
+          }}
+          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          onClick={() => inputRef.current?.click()}
+        >
+          <input
+            ref={inputRef}
+            type="file"
+            accept=".txt"
+            style={{ display: "none" }}
+            onChange={onInputChange}
+          />
+          <div className="mono" style={{ fontSize: 28, color: "var(--fg-mute)" }}>↥</div>
+          {file ? (
+            <div style={{ marginTop: 8 }}>
+              <div style={{ fontSize: 14, color: "var(--ok)", fontWeight: 500 }}>{file.name}</div>
+              <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)", marginTop: 4 }}>
+                {(file.size / 1024).toFixed(1)} KB · 就绪
+              </div>
+            </div>
+          ) : (
+            <>
+              <div style={{ fontSize: 14, marginTop: 8 }}>
+                拖拽 TXT 到此处，或{" "}
+                <span style={{ color: "var(--accent)", cursor: "pointer" }}>点击选择</span>
+              </div>
+              <div className="mono" style={{ fontSize: 11, color: "var(--fg-dim)", marginTop: 6 }}>
+                多文件支持 · 相同 SHA-256 视为重复
+              </div>
+            </>
+          )}
+        </div>
+
+        {/* File pre-check */}
+        {file && (
+          <div className="card">
+            <div className="card-h">
+              <span className="t">预检队列 · 1</span>
+              <div className="spacer" />
+              <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>通过 1</span>
+            </div>
+            <div
+              style={{
+                display: "grid",
+                gridTemplateColumns: "1fr 100px 110px",
+                gap: 12,
+                padding: "12px 14px",
+                alignItems: "center",
+              }}
+            >
+              <div>
+                <div style={{ fontSize: 13 }}>{file.name}</div>
+                <div className="mono" style={{ fontSize: 10.5, color: "var(--fg-dim)", marginTop: 2 }}>
+                  {(file.size / 1024).toFixed(1)} KB
+                </div>
+              </div>
+              <span className="pill neutral" style={{ textTransform: "uppercase" }}>TXT</span>
+              <span className="pill success"><span className="dot" />通过</span>
+            </div>
+          </div>
+        )}
+
+        {/* Model plan selector */}
+        <div className="card">
+          <div className="card-h">
+            <span className="t">模型方案 (启动后冻结)</span>
+          </div>
+          <div className="card-b">
+            {modelPlans.length === 0 ? (
+              <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
+                Loading model plans…
               </div>
             ) : (
-              <div className="text-gray-400">
-                <p className="text-lg mb-1">Drag & drop a .txt file here</p>
-                <p className="text-sm">or click to browse</p>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
+                {modelPlans.map((p) => {
+                  const selected = selectedPlan === p.id;
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => setSelectedPlan(p.id)}
+                      style={{
+                        padding: 12,
+                        border: `1px solid ${selected ? "color-mix(in oklch, var(--accent) 50%, transparent)" : "var(--line)"}`,
+                        borderRadius: 5,
+                        background: selected
+                          ? "color-mix(in oklch, var(--accent) 5%, var(--bg))"
+                          : "var(--bg)",
+                        cursor: "pointer",
+                      }}
+                    >
+                      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                        <span
+                          style={{
+                            width: 12,
+                            height: 12,
+                            borderRadius: "50%",
+                            border: "2px solid var(--accent)",
+                            background: selected ? "var(--accent)" : "transparent",
+                            flexShrink: 0,
+                          }}
+                        />
+                        <strong style={{ fontSize: 13 }}>{p.plan_name}</strong>
+                      </div>
+                      {(p.stage_b_primary || p.stage_cd_primary || p.stage_e_primary) && (
+                        <dl className="kv" style={{ marginTop: 10 }}>
+                          {p.stage_b_primary && (
+                            <>
+                              <dt>B</dt>
+                              <dd className="mono" style={{ fontSize: 11 }}>{p.stage_b_primary}</dd>
+                            </>
+                          )}
+                          {p.stage_cd_primary && (
+                            <>
+                              <dt>C/D</dt>
+                              <dd className="mono" style={{ fontSize: 11 }}>{p.stage_cd_primary}</dd>
+                            </>
+                          )}
+                          {p.stage_e_primary && (
+                            <>
+                              <dt>E</dt>
+                              <dd className="mono" style={{ fontSize: 11 }}>{p.stage_e_primary}</dd>
+                            </>
+                          )}
+                        </dl>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </div>
         </div>
 
-        {/* Model plan */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-2" htmlFor="plan">
-            Model Plan
-          </label>
-          {modelPlans.length === 0 ? (
-            <p className="text-sm text-gray-400">Loading model plans...</p>
-          ) : (
-            <select
-              id="plan"
-              value={selectedPlan}
-              onChange={(e) => setSelectedPlan(e.target.value)}
-              className="w-full border border-gray-300 rounded-md px-3 py-2 focus:outline-none focus:ring-2 focus:ring-blue-500"
-            >
-              {modelPlans.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.plan_name}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
-
         {error && (
-          <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-md px-3 py-2">
+          <div
+            className="pill danger"
+            style={{ padding: "8px 12px", fontSize: 12, alignSelf: "flex-start" }}
+          >
             {error}
-          </p>
+          </div>
         )}
 
-        <button
-          onClick={handleSubmit}
-          disabled={loading || !file}
-          className="w-full bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white font-medium py-2 rounded-md transition-colors"
-        >
-          {loading ? "Uploading..." : "Start Analysis"}
-        </button>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
+          <Link href="/dashboard" className="btn">取消</Link>
+          <button
+            className="btn primary"
+            onClick={handleSubmit}
+            disabled={loading || !file}
+          >
+            {loading ? "上传中…" : "启动任务"}
+          </button>
+        </div>
       </div>
-    </div>
+    </AppShell>
   );
 }
