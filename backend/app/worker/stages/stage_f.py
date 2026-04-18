@@ -6,7 +6,7 @@ then determines the terminal task status.
 """
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import datetime
 
 from sqlalchemy import select
 
@@ -190,7 +190,7 @@ async def handle_stage_f(task_id: str):
         task_obj: Task = await session.get(Task, tid)
         task_obj.status = terminal_status
         if task_obj.completed_at is None:
-            task_obj.completed_at = datetime.now(timezone.utc)
+            task_obj.completed_at = datetime.utcnow()
         await session.commit()
 
     logger.info(
