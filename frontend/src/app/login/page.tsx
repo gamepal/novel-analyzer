@@ -1,6 +1,7 @@
 "use client";
 import { useState, FormEvent } from "react";
 import { api } from "@/lib/api";
+import { setTokens } from "@/lib/auth";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -20,7 +21,7 @@ export default function LoginPage() {
         return;
       }
       const data = await res.json();
-      localStorage.setItem("token", data.access_token);
+      setTokens(data.access_token, data.refresh_token);
       window.location.href = "/dashboard";
     } catch {
       setError("Network error. Please try again.");

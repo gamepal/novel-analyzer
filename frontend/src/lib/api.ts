@@ -1,23 +1,48 @@
+import { getAccessToken, refreshAccessToken, clearSession } from "./auth";
+import { triggerRevocation } from "./session";
+
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
-async function fetchAPI(path: string, options: RequestInit = {}) {
-  const token = typeof window !== "undefined" ? localStorage.getItem("token") : null;
+async function doFetch(path: string, options: RequestInit): Promise<Response> {
+  const token = getAccessToken();
   const headers: Record<string, string> = { ...(options.headers as Record<string, string>) };
   if (token) headers["Authorization"] = `Bearer ${token}`;
   if (!(options.body instanceof FormData)) headers["Content-Type"] = "application/json";
+  return fetch(`${API_BASE}${path}`, { ...options, headers });
+}
 
-  const res = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  if (res.status === 401) {
-    localStorage.removeItem("token");
-    window.location.href = "/login";
-    throw new Error("Unauthorized");
+async function fetchAPI(path: string, options: RequestInit = {}): Promise<Response> {
+  let res = await doFetch(path, options);
+  if (res.status !== 401) return res;
+
+  const body = await res.clone().json().catch(() => ({}));
+  const detail = (body && body.detail) || "";
+
+  if (detail === "session_revoked") {
+    triggerRevocation();
+    throw new Error("Session revoked");
   }
-  return res;
+
+  // invalid_token or unspecified 401 → try refresh once
+  const ok = await refreshAccessToken();
+  if (ok) {
+    res = await doFetch(path, options);
+    if (res.status !== 401) return res;
+    // 二次 401：视作 revoked
+  }
+
+  clearSession();
+  triggerRevocation();
+  throw new Error("Unauthorized");
 }
 
 export const api = {
   login: (email: string, password: string) =>
-    fetchAPI("/auth/login", { method: "POST", body: JSON.stringify({ email, password }) }),
+    fetch(`${API_BASE}/auth/login`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email, password }),
+    }),
   getTasks: (page = 1, status?: string) => {
     const params = new URLSearchParams({ page: String(page) });
     if (status) params.set("status_filter", status);
