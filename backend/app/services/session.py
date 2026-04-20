@@ -1,3 +1,4 @@
+import json
 import uuid
 from datetime import datetime, timezone
 
@@ -51,3 +52,29 @@ async def verify_session(
     key = SESSION_KEY_FMT.format(user_id=user_id)
     stored = await redis.hget(key, "sid")
     return stored is not None and stored == sid
+
+
+async def broadcast_revoke(
+    redis: aioredis.Redis, user_id: str, revoked_sid: str
+) -> None:
+    """Publish a session_revoked event. Only WS connections with matching sid react."""
+    channel = EVENTS_CHANNEL_FMT.format(user_id=user_id)
+    payload = {
+        "type": "session_revoked",
+        "sid": revoked_sid,
+        "ts": datetime.now(timezone.utc).isoformat(),
+    }
+    await redis.publish(channel, json.dumps(payload))
+
+
+async def revoke_session(
+    redis: aioredis.Redis, user_id: str
+) -> str | None:
+    """Delete session key and broadcast revoke. Returns the revoked sid, or None."""
+    key = SESSION_KEY_FMT.format(user_id=user_id)
+    old_sid = await redis.hget(key, "sid")
+    if old_sid is None:
+        return None
+    await redis.delete(key)
+    await broadcast_revoke(redis, user_id, revoked_sid=old_sid)
+    return old_sid

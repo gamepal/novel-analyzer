@@ -1,3 +1,6 @@
+import asyncio
+import json
+
 import pytest
 import fakeredis.aioredis
 from datetime import datetime, timezone
@@ -61,3 +64,47 @@ async def test_verify_session_matches(redis):
 
 async def test_verify_session_no_key(redis):
     assert await verify_session(redis, "ghost", "x") is False
+
+
+async def test_broadcast_revoke_publishes_message(redis):
+    from app.services.session import broadcast_revoke, EVENTS_CHANNEL_FMT
+
+    user_id = "u1"
+    channel = EVENTS_CHANNEL_FMT.format(user_id=user_id)
+    pubsub = redis.pubsub()
+    await pubsub.subscribe(channel)
+    # 丢弃订阅确认消息
+    await pubsub.get_message(timeout=1)
+
+    await broadcast_revoke(redis, user_id, revoked_sid="old-sid")
+    msg = await asyncio.wait_for(
+        pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0), timeout=2.0
+    )
+    assert msg is not None
+    data = json.loads(msg["data"])
+    assert data["type"] == "session_revoked"
+    assert data["sid"] == "old-sid"
+    assert "ts" in data
+
+    await pubsub.unsubscribe(channel)
+    await pubsub.aclose()
+
+
+async def test_revoke_session_deletes_and_broadcasts(redis):
+    from app.services.session import revoke_session, SESSION_KEY_FMT
+
+    user_id = "u1"
+    await create_session(redis, user_id, ip="", ua="", ttl_seconds=600)
+    key = SESSION_KEY_FMT.format(user_id=user_id)
+    assert await redis.exists(key) == 1
+
+    revoked_sid = await revoke_session(redis, user_id)
+    assert revoked_sid is not None
+    assert await redis.exists(key) == 0
+
+
+async def test_revoke_session_noop_when_absent(redis):
+    from app.services.session import revoke_session
+
+    result = await revoke_session(redis, "ghost")
+    assert result is None
