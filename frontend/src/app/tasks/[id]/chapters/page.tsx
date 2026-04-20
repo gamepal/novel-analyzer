@@ -29,6 +29,16 @@ function normalizeStatus(status: string): string {
   return status.toLowerCase();
 }
 
+interface ActiveVersion {
+  version: number;
+  content: string;
+  word_count: number | null;
+  flag_reason: string[];
+  is_active: boolean;
+  status: string;
+  created_at: string;
+}
+
 export default function ChaptersPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -36,6 +46,16 @@ export default function ChaptersPage() {
   const [loading, setLoading] = useState(true);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [selectedCh, setSelectedCh] = useState<number | null>(null);
+  const [versions, setVersions] = useState<ActiveVersion[]>([]);
+  const [selectedVer, setSelectedVer] = useState<number | null>(null);
+  const [contentLoading, setContentLoading] = useState(false);
+  const [contentError, setContentError] = useState("");
+  const [regenOpen, setRegenOpen] = useState(false);
+  const [regenPrompt, setRegenPrompt] = useState("");
+  const [regenLoading, setRegenLoading] = useState(false);
+  const [regenError, setRegenError] = useState("");
+  const [regenNotice, setRegenNotice] = useState("");
+  const [adopting, setAdopting] = useState(false);
 
   useEffect(() => {
     api.getChapters(id).then(async (res) => {
@@ -50,6 +70,99 @@ export default function ChaptersPage() {
       setLoading(false);
     });
   }, [id, router]);
+
+  useEffect(() => {
+    if (selectedCh == null) return;
+    let cancelled = false;
+    setContentLoading(true);
+    setContentError("");
+    setVersions([]);
+    setSelectedVer(null);
+    setRegenOpen(false);
+    setRegenPrompt("");
+    setRegenError("");
+    setRegenNotice("");
+    api.getVersions(id, selectedCh).then(async (res) => {
+      if (cancelled) return;
+      if (res.ok) {
+        const data: ActiveVersion[] = await res.json();
+        setVersions(data);
+        const active = data.find((v) => v.is_active) ?? data[data.length - 1] ?? null;
+        setSelectedVer(active?.version ?? null);
+      } else {
+        setContentError(`加载失败 (HTTP ${res.status})`);
+      }
+      setContentLoading(false);
+    }).catch(() => {
+      if (!cancelled) {
+        setContentError("网络错误");
+        setContentLoading(false);
+      }
+    });
+    return () => { cancelled = true; };
+  }, [id, selectedCh]);
+
+  const activeVersion = useMemo(
+    () => versions.find((v) => v.version === selectedVer) ?? null,
+    [versions, selectedVer]
+  );
+
+  async function refreshChapterSummary(chapter: number) {
+    const res = await api.getChapters(id);
+    if (res.ok) {
+      const data = await res.json();
+      const chs: Chapter[] = Array.isArray(data) ? data : data.items ?? [];
+      setChapters(chs);
+    }
+    void chapter;
+  }
+
+  async function handleRegenerate() {
+    if (selectedCh == null) return;
+    const prompt = regenPrompt.trim();
+    if (!prompt) {
+      setRegenError("请输入提示词");
+      return;
+    }
+    setRegenLoading(true);
+    setRegenError("");
+    setRegenNotice("");
+    try {
+      const res = await api.regenerateChapter(id, selectedCh, prompt);
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        setRegenError(data.detail || `请求失败 (HTTP ${res.status})`);
+        return;
+      }
+      const newVer: ActiveVersion = await res.json();
+      setVersions((prev) => [...prev, newVer]);
+      setSelectedVer(newVer.version);
+      setRegenNotice(`v${newVer.version} 已生成 · ${newVer.word_count ?? 0}字 · 状态 ${newVer.status}`);
+      setRegenPrompt("");
+      setRegenOpen(false);
+    } catch {
+      setRegenError("网络错误");
+    } finally {
+      setRegenLoading(false);
+    }
+  }
+
+  async function handleAdopt(version: number) {
+    if (selectedCh == null) return;
+    setAdopting(true);
+    try {
+      const res = await api.adoptVersion(id, selectedCh, version);
+      if (res.ok) {
+        setVersions((prev) => prev.map((v) => ({ ...v, is_active: v.version === version })));
+        setRegenNotice(`v${version} 已采用为 is_active`);
+        await refreshChapterSummary(selectedCh);
+      } else {
+        setRegenError("采用失败");
+      }
+    } finally {
+      setAdopting(false);
+    }
+  }
 
   const stats = useMemo(() => ({
     done: chapters.filter((c) => c.status === "ADOPTED" || normalizeStatus(c.status) === "done").length,
@@ -238,69 +351,236 @@ export default function ChaptersPage() {
             </div>
           </div>
 
-          {/* Right: inspector */}
+          {/* Right: content reader */}
           {cur ? (
-            <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
-              {/* Chapter detail card */}
-              <div className="card">
-                <div className="card-h">
-                  <span className="t">
-                    第 {String(cur.chapter).padStart(2, "0")} 章 · {cur.title || "无标题"}
-                  </span>
-                  <div className="spacer" />
-                  <Link
-                    href={`/tasks/${id}/chapters/${cur.chapter}`}
-                    className="btn sm primary"
+            <div className="card" style={{ display: "flex", flexDirection: "column", maxHeight: "70vh" }}>
+              <div className="card-h">
+                <span className="t">
+                  第 {String(cur.chapter).padStart(2, "0")} 章 · {cur.title || "无标题"}
+                </span>
+                <div className="spacer" />
+                {activeVersion && (
+                  <span
+                    className="mono tnum"
+                    style={{ fontSize: 10.5, color: "var(--fg-mute)" }}
                   >
-                    打开审核 →
-                  </Link>
-                </div>
-                <div className="card-b">
-                  <dl className="kv">
-                    <dt>Chapter</dt>
-                    <dd className="mono tnum">{cur.chapter}</dd>
-                    <dt>Title</dt>
-                    <dd>{cur.title || "—"}</dd>
-                    <dt>Words</dt>
-                    <dd className="mono tnum">{cur.word_count != null ? cur.word_count.toLocaleString() : "—"}</dd>
-                    <dt>Status</dt>
-                    <dd>
-                      <span
-                        style={{
-                          display: "inline-flex",
-                          alignItems: "center",
-                          gap: 5,
-                        }}
-                      >
-                        <span
-                          style={{
-                            width: 6,
-                            height: 6,
-                            borderRadius: "50%",
-                            background: getChapterDot(cur.status),
-                            display: "inline-block",
-                          }}
-                        />
-                        <span className="mono" style={{ fontSize: 11 }}>{cur.status}</span>
-                      </span>
-                    </dd>
-                    {cur.flag_reason.length > 0 && (
-                      <>
-                        <dt>Flags</dt>
-                        <dd>
-                          <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                            {cur.flag_reason.map((f) => (
-                              <span key={f} className="pill warn" style={{ fontSize: 10 }}>
-                                {f}
-                              </span>
-                            ))}
-                          </div>
-                        </dd>
-                      </>
-                    )}
-                  </dl>
-                </div>
+                    {activeVersion.word_count ?? 0}字 · v{activeVersion.version}
+                    {activeVersion.is_active ? " · is_active" : ""}
+                  </span>
+                )}
+                <span
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 5,
+                    marginLeft: 10,
+                  }}
+                >
+                  <span
+                    style={{
+                      width: 6,
+                      height: 6,
+                      borderRadius: "50%",
+                      background: getChapterDot(cur.status),
+                      display: "inline-block",
+                    }}
+                  />
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
+                    {cur.status}
+                  </span>
+                </span>
+                <button
+                  className="btn primary sm"
+                  onClick={() => {
+                    setRegenOpen((v) => !v);
+                    setRegenError("");
+                    setRegenNotice("");
+                  }}
+                  disabled={regenLoading}
+                  style={{ marginLeft: 12 }}
+                >
+                  {regenOpen ? "✕ 取消" : "↻ 重新生成"}
+                </button>
               </div>
+
+              {/* Version switcher (only when >1) */}
+              {versions.length > 1 && (
+                <div
+                  style={{
+                    padding: "6px 14px",
+                    borderBottom: "1px solid var(--line-soft)",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 8,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
+                    Versions
+                  </span>
+                  {versions.map((v) => (
+                    <button
+                      key={v.version}
+                      className="btn ghost sm"
+                      onClick={() => setSelectedVer(v.version)}
+                      style={{
+                        background: v.version === selectedVer ? "var(--bg-hover)" : "transparent",
+                        color: v.version === selectedVer ? "var(--fg)" : "var(--fg-mute)",
+                        border: v.version === selectedVer ? "1px solid var(--line)" : "1px solid transparent",
+                      }}
+                    >
+                      v{v.version}
+                      {v.is_active && <span style={{ color: "var(--ok)", marginLeft: 4 }}>·active</span>}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              {activeVersion && activeVersion.flag_reason.length > 0 && (
+                <div
+                  style={{
+                    padding: "8px 14px",
+                    borderBottom: "1px solid var(--line)",
+                    display: "flex",
+                    flexWrap: "wrap",
+                    gap: 6,
+                    background: "color-mix(in oklch, var(--warn) 5%, var(--bg))",
+                  }}
+                >
+                  {activeVersion.flag_reason.map((f) => (
+                    <span key={f} className="pill warn" style={{ fontSize: 10 }}>
+                      {f}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <div
+                style={{
+                  padding: "16px 18px",
+                  fontSize: 13.5,
+                  lineHeight: 1.85,
+                  color: "var(--fg)",
+                  overflow: "auto",
+                  flex: 1,
+                  whiteSpace: "pre-wrap",
+                }}
+              >
+                {contentLoading && (
+                  <div
+                    style={{
+                      color: "var(--fg-mute)",
+                      fontFamily: "var(--font-mono)",
+                      fontSize: 12,
+                    }}
+                  >
+                    Loading…
+                  </div>
+                )}
+                {contentError && (
+                  <div className="pill danger" style={{ padding: "6px 10px", fontSize: 11 }}>
+                    {contentError}
+                  </div>
+                )}
+                {!contentLoading && !contentError && (activeVersion?.content || "（内容为空）")}
+              </div>
+
+              {/* Action bar: adopt + status pills */}
+              {activeVersion && (
+                <div
+                  style={{
+                    borderTop: "1px solid var(--line)",
+                    padding: "10px 14px",
+                    display: "flex",
+                    alignItems: "center",
+                    gap: 10,
+                    flexWrap: "wrap",
+                  }}
+                >
+                  {!activeVersion.is_active && (
+                    <button
+                      className="btn sm primary"
+                      onClick={() => handleAdopt(activeVersion.version)}
+                      disabled={adopting || regenLoading}
+                    >
+                      {adopting ? "采用中…" : `采用 v${activeVersion.version}`}
+                    </button>
+                  )}
+                  <div style={{ flex: 1 }} />
+                  {regenNotice && (
+                    <span className="pill success" style={{ fontSize: 10.5 }}>
+                      {regenNotice}
+                    </span>
+                  )}
+                  {regenError && (
+                    <span className="pill danger" style={{ fontSize: 10.5 }}>
+                      {regenError}
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {/* Regen prompt panel */}
+              {regenOpen && (
+                <div
+                  style={{
+                    borderTop: "1px solid var(--line)",
+                    padding: "12px 14px",
+                    display: "flex",
+                    flexDirection: "column",
+                    gap: 8,
+                    background: "var(--bg-elev)",
+                  }}
+                >
+                  <label
+                    className="mono"
+                    style={{
+                      fontSize: 10,
+                      color: "var(--fg-mute)",
+                      textTransform: "uppercase",
+                      letterSpacing: "0.08em",
+                    }}
+                  >
+                    重新生成提示词（最多 500 字 · 不会突破系统红线）
+                  </label>
+                  <textarea
+                    className="input"
+                    value={regenPrompt}
+                    onChange={(e) => setRegenPrompt(e.target.value.slice(0, 500))}
+                    placeholder="例如：增加宋央的内心独白，强化她对顾亦深复杂情感的描写。"
+                    style={{
+                      width: "100%",
+                      minHeight: 80,
+                      resize: "vertical",
+                      fontSize: 12.5,
+                      lineHeight: 1.5,
+                    }}
+                    disabled={regenLoading}
+                  />
+                  <div
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      gap: 10,
+                    }}
+                  >
+                    <span
+                      className="mono"
+                      style={{ fontSize: 10.5, color: "var(--fg-dim)" }}
+                    >
+                      {regenPrompt.length}/500
+                    </span>
+                    <div style={{ flex: 1 }} />
+                    <button
+                      className="btn primary sm"
+                      onClick={handleRegenerate}
+                      disabled={regenLoading || !regenPrompt.trim()}
+                    >
+                      {regenLoading ? "生成中… (~10-30s)" : "提交生成"}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           ) : (
             <div

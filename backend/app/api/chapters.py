@@ -1,6 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -12,6 +13,7 @@ from app.models.enums import AuditActionType
 from app.models.task import Task
 from app.models.user import User
 from app.schemas.chapter import ChapterSummary, ChapterVersionResponse
+from app.services.chapter_regen import RegenerationError, regenerate_chapter
 
 router = APIRouter(prefix="/api/tasks", tags=["chapters"])
 
@@ -186,3 +188,33 @@ async def rollback_version(
     return await _set_active_version(
         task_id, chapter, version, AuditActionType.ROLLBACK, current_user, db
     )
+
+
+class RegenerateRequest(BaseModel):
+    prompt: str
+
+
+@router.post(
+    "/{task_id}/chapters/{chapter}/regenerate",
+    response_model=ChapterVersionResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def regenerate(
+    task_id: uuid.UUID,
+    chapter: int,
+    body: RegenerateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> ChapterVersionResponse:
+    task = await _get_task_for_user(task_id, current_user, db)
+    try:
+        new_version = await regenerate_chapter(
+            db=db,
+            task=task,
+            chapter=chapter,
+            user_prompt=body.prompt,
+            operator_id=current_user.id,
+        )
+    except RegenerationError as e:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+    return ChapterVersionResponse.model_validate(new_version)

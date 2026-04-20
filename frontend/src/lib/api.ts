@@ -36,6 +36,11 @@ export const api = {
     fetchAPI(`/tasks/${taskId}/chapters/${chapter}/versions`),
   adoptVersion: (taskId: string, chapter: number, version: number) =>
     fetchAPI(`/tasks/${taskId}/chapters/${chapter}/adopt?version=${version}`, { method: "POST" }),
+  regenerateChapter: (taskId: string, chapter: number, prompt: string) =>
+    fetchAPI(`/tasks/${taskId}/chapters/${chapter}/regenerate`, {
+      method: "POST",
+      body: JSON.stringify({ prompt }),
+    }),
   getModelPlans: () => fetchAPI("/admin/model-plans"),
   getUsers: () => fetchAPI("/admin/users"),
   createUser: (email: string, password: string, role: string) =>
