@@ -14,7 +14,6 @@ export default function Sidebar({ taskCount = 0, runningCount = 0, doneCount = 0
   const items = [
     { href: "/dashboard", icn: "■", label: "任务总览", count: taskCount },
     { href: "/tasks/new", icn: "↑", label: "上传任务" },
-    { href: "/tasks", icn: "◧", label: "章节审核", count: doneCount + runningCount },
   ];
 
   const admin = [

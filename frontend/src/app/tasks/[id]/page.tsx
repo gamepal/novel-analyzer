@@ -192,7 +192,7 @@ export default function TaskDetailPage() {
           )}
           {DONE_STATUSES.includes(task.status) && (
             <button className="btn primary" onClick={handleDownload} disabled={downloading}>
-              {downloading ? "下载中…" : "预览输出"}
+              {downloading ? "下载中…" : "下载输出"}
             </button>
           )}
           {isAdmin && FAILED_STATUSES.includes(task.status) && (
