@@ -1,12 +1,14 @@
 from collections.abc import AsyncGenerator
 from uuid import UUID
 
+import redis.asyncio as aioredis
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth import decode_token
+from app.config import settings
 from app.db import get_session
 from app.models.user import User
 
@@ -38,3 +40,14 @@ async def require_admin(user: User = Depends(get_current_user)) -> User:
     if role != "admin":
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin required")
     return user
+
+
+_redis_pool: aioredis.Redis | None = None
+
+
+async def get_redis() -> aioredis.Redis:
+    """Shared Redis client for the API path. Tests override via dependency_overrides."""
+    global _redis_pool
+    if _redis_pool is None:
+        _redis_pool = aioredis.from_url(settings.redis_url, decode_responses=True)
+    return _redis_pool
