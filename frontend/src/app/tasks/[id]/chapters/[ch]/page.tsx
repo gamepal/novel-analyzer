@@ -9,9 +9,9 @@ interface Version {
   version: number;
   content: string;
   word_count: number | null;
-  flags: string[];
-  flag_reasons: Record<string, string>;
-  is_adopted: boolean;
+  flag_reason: string[];
+  is_active: boolean;
+  status: string;
   created_at: string;
 }
 
@@ -34,7 +34,7 @@ export default function ChapterDetailPage() {
       if (res.ok) {
         const data: Version[] = await res.json();
         setVersions(data);
-        const adopted = data.find((v) => v.is_adopted);
+        const adopted = data.find((v) => v.is_active);
         setSelectedVersion(adopted?.version ?? data[data.length - 1]?.version ?? null);
       } else if (res.status === 401) {
         router.push("/login");
@@ -49,7 +49,7 @@ export default function ChapterDetailPage() {
     try {
       const res = await api.adoptVersion(id, chapterNo, version);
       if (res.ok) {
-        setVersions((prev) => prev.map((v) => ({ ...v, is_adopted: v.version === version })));
+        setVersions((prev) => prev.map((v) => ({ ...v, is_active: v.version === version })));
         setMessage(`Version ${version} adopted successfully.`);
       } else {
         setMessage("Failed to adopt version.");
@@ -61,7 +61,7 @@ export default function ChapterDetailPage() {
 
   const currentVersion = versions.find((v) => v.version === selectedVersion);
   const otherVersions = versions.filter((v) => v.version !== selectedVersion);
-  const adoptedVersion = versions.find((v) => v.is_adopted);
+  const adoptedVersion = versions.find((v) => v.is_active);
 
   if (loading) {
     return (
@@ -151,7 +151,7 @@ export default function ChapterDetailPage() {
                         }}
                       >
                         v{v.version}
-                        {v.is_adopted && (
+                        {v.is_active && (
                           <span
                             className="pill success"
                             style={{ marginLeft: 6, fontSize: 9.5, padding: "0px 4px" }}
@@ -162,7 +162,7 @@ export default function ChapterDetailPage() {
                       </div>
                       <div className="mono" style={{ fontSize: 10, color: "var(--fg-dim)", marginTop: 2 }}>
                         {v.word_count != null ? `${v.word_count}字` : ""}
-                        {v.flags.length > 0 ? " · " + v.flags.length + " flags" : ""}
+                        {v.flag_reason.length > 0 ? " · " + v.flag_reason.length + " flags" : ""}
                       </div>
                     </div>
                   </div>
@@ -171,7 +171,7 @@ export default function ChapterDetailPage() {
             </div>
 
             {/* Adopt button */}
-            {currentVersion && !currentVersion.is_adopted && (
+            {currentVersion && !currentVersion.is_active && (
               <button
                 className="btn primary"
                 onClick={() => handleAdopt(currentVersion.version)}
@@ -204,8 +204,8 @@ export default function ChapterDetailPage() {
                   .map((v, idx) => (
                     <div key={v!.version}>
                       <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
-                        <span className={`pill ${v!.is_adopted ? "success" : "warn"}`} style={{ fontSize: 10 }}>
-                          v{v!.version} {v!.is_adopted ? "· is_active" : "· 待采用"}
+                        <span className={`pill ${v!.is_active ? "success" : "warn"}`} style={{ fontSize: 10 }}>
+                          v{v!.version} {v!.is_active ? "· is_active" : "· 待采用"}
                         </span>
                         <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
                           {v!.word_count ?? 0}字 ·{" "}
@@ -233,7 +233,7 @@ export default function ChapterDetailPage() {
                       >
                         {v!.content || "（内容为空）"}
                       </div>
-                      {!v!.is_adopted && (
+                      {!v!.is_active && (
                         <div style={{ marginTop: 8 }}>
                           <button
                             className="btn sm primary"
@@ -253,7 +253,7 @@ export default function ChapterDetailPage() {
                 <div className="card-h">
                   <span className="t">
                     第 {chapterNo} 章 · v{currentVersion.version}
-                    {currentVersion.is_adopted && (
+                    {currentVersion.is_active && (
                       <span className="pill success" style={{ marginLeft: 8, fontSize: 10 }}>
                         is_active
                       </span>
@@ -267,7 +267,7 @@ export default function ChapterDetailPage() {
                 </div>
 
                 {/* Flags */}
-                {currentVersion.flags.length > 0 && (
+                {currentVersion.flag_reason.length > 0 && (
                   <div
                     style={{
                       padding: "10px 14px",
@@ -277,37 +277,14 @@ export default function ChapterDetailPage() {
                       gap: 6,
                     }}
                   >
-                    {currentVersion.flags.map((flag) => (
+                    {currentVersion.flag_reason.map((flag) => (
                       <span
                         key={flag}
-                        title={currentVersion.flag_reasons[flag]}
                         className="pill warn"
                         style={{ fontSize: 10 }}
                       >
                         {flag}
                       </span>
-                    ))}
-                  </div>
-                )}
-
-                {/* Flag reasons */}
-                {Object.keys(currentVersion.flag_reasons).length > 0 && (
-                  <div
-                    style={{
-                      padding: "10px 14px",
-                      borderBottom: "1px solid var(--line)",
-                      background: "color-mix(in oklch, var(--warn) 5%, var(--bg))",
-                    }}
-                  >
-                    {Object.entries(currentVersion.flag_reasons).map(([flag, reason]) => (
-                      <div
-                        key={flag}
-                        className="mono"
-                        style={{ fontSize: 10.5, color: "var(--warn)", marginBottom: 2 }}
-                      >
-                        <span style={{ color: "var(--fg-mute)" }}>{flag}: </span>
-                        {reason}
-                      </div>
                     ))}
                   </div>
                 )}
@@ -334,8 +311,8 @@ export default function ChapterDetailPage() {
                 >
                   <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
                     字数 {currentVersion.word_count ?? 0}
-                    {currentVersion.flags.length > 0
-                      ? " · " + currentVersion.flags.join(" · ")
+                    {currentVersion.flag_reason.length > 0
+                      ? " · " + currentVersion.flag_reason.join(" · ")
                       : " · 无标记"}
                   </span>
                   <div style={{ flex: 1 }} />
@@ -346,7 +323,7 @@ export default function ChapterDetailPage() {
                         onClick={() => setSelectedVersion(currentVersion.version)}
                       >
                         v{currentVersion.version}
-                        {currentVersion.is_adopted ? " · is_active" : ""}
+                        {currentVersion.is_active ? " · is_active" : ""}
                       </button>
                       {otherVersions.map((v) => (
                         <button
@@ -355,12 +332,12 @@ export default function ChapterDetailPage() {
                           onClick={() => setSelectedVersion(v.version)}
                         >
                           v{v.version}
-                          {v.is_adopted ? " · is_active" : ""}
+                          {v.is_active ? " · is_active" : ""}
                         </button>
                       ))}
                     </div>
                   )}
-                  {!currentVersion.is_adopted && (
+                  {!currentVersion.is_active && (
                     <button
                       className="btn sm primary"
                       onClick={() => handleAdopt(currentVersion.version)}

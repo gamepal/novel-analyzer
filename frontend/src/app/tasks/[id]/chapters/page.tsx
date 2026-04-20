@@ -6,11 +6,13 @@ import { api } from "@/lib/api";
 import AppShell from "@/components/AppShell";
 
 interface Chapter {
-  chapter_no: number;
+  chapter: number;
   title: string | null;
   word_count: number | null;
   status: string;
-  flags: string[];
+  flag_reason: string[];
+  is_active: boolean;
+  version: number;
 }
 
 type FilterKey = "all" | "flagged" | "done" | "pending";
@@ -41,7 +43,7 @@ export default function ChaptersPage() {
         const data = await res.json();
         const chs: Chapter[] = Array.isArray(data) ? data : data.items ?? [];
         setChapters(chs);
-        if (chs.length > 0) setSelectedCh(chs[0].chapter_no);
+        if (chs.length > 0) setSelectedCh(chs[0].chapter);
       } else if (res.status === 401) {
         router.push("/login");
       }
@@ -62,7 +64,7 @@ export default function ChaptersPage() {
     return chapters;
   }, [filter, chapters]);
 
-  const cur = selectedCh != null ? chapters.find((c) => c.chapter_no === selectedCh) : null;
+  const cur = selectedCh != null ? chapters.find((c) => c.chapter === selectedCh) : null;
 
   if (loading) {
     return (
@@ -174,11 +176,11 @@ export default function ChaptersPage() {
               )}
               {filtered.map((c) => {
                 const dotColor = getChapterDot(c.status);
-                const isSelected = c.chapter_no === selectedCh;
+                const isSelected = c.chapter === selectedCh;
                 return (
                   <div
-                    key={c.chapter_no}
-                    onClick={() => setSelectedCh(c.chapter_no)}
+                    key={c.chapter}
+                    onClick={() => setSelectedCh(c.chapter)}
                     style={{
                       display: "grid",
                       gridTemplateColumns: "14px 36px 1fr auto",
@@ -203,7 +205,7 @@ export default function ChaptersPage() {
                       className="mono tnum"
                       style={{ fontSize: 11, color: "var(--fg-mute)" }}
                     >
-                      {String(c.chapter_no).padStart(2, "0")}
+                      {String(c.chapter).padStart(2, "0")}
                     </span>
                     <div style={{ minWidth: 0 }}>
                       <div
@@ -215,17 +217,17 @@ export default function ChaptersPage() {
                           textOverflow: "ellipsis",
                         }}
                       >
-                        {c.title || `Chapter ${c.chapter_no}`}
+                        {c.title || `Chapter ${c.chapter}`}
                       </div>
                       <div
                         className="mono"
                         style={{ fontSize: 10, color: "var(--fg-dim)", marginTop: 1 }}
                       >
                         {c.word_count != null ? `${c.word_count}字` : ""}
-                        {c.flags.length > 0 ? " · " + c.flags[0] : ""}
+                        {c.flag_reason.length > 0 ? " · " + c.flag_reason[0] : ""}
                       </div>
                     </div>
-                    {c.flags.length > 0 && (
+                    {c.flag_reason.length > 0 && (
                       <span className="pill warn" style={{ fontSize: 9.5, padding: "1px 5px" }}>
                         FLAG
                       </span>
@@ -243,11 +245,11 @@ export default function ChaptersPage() {
               <div className="card">
                 <div className="card-h">
                   <span className="t">
-                    第 {String(cur.chapter_no).padStart(2, "0")} 章 · {cur.title || "无标题"}
+                    第 {String(cur.chapter).padStart(2, "0")} 章 · {cur.title || "无标题"}
                   </span>
                   <div className="spacer" />
                   <Link
-                    href={`/tasks/${id}/chapters/${cur.chapter_no}`}
+                    href={`/tasks/${id}/chapters/${cur.chapter}`}
                     className="btn sm primary"
                   >
                     打开审核 →
@@ -256,7 +258,7 @@ export default function ChaptersPage() {
                 <div className="card-b">
                   <dl className="kv">
                     <dt>Chapter</dt>
-                    <dd className="mono tnum">{cur.chapter_no}</dd>
+                    <dd className="mono tnum">{cur.chapter}</dd>
                     <dt>Title</dt>
                     <dd>{cur.title || "—"}</dd>
                     <dt>Words</dt>
@@ -282,12 +284,12 @@ export default function ChaptersPage() {
                         <span className="mono" style={{ fontSize: 11 }}>{cur.status}</span>
                       </span>
                     </dd>
-                    {cur.flags.length > 0 && (
+                    {cur.flag_reason.length > 0 && (
                       <>
                         <dt>Flags</dt>
                         <dd>
                           <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
-                            {cur.flags.map((f) => (
+                            {cur.flag_reason.map((f) => (
                               <span key={f} className="pill warn" style={{ fontSize: 10 }}>
                                 {f}
                               </span>
