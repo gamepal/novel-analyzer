@@ -10,6 +10,7 @@ Both rows are persisted idempotently (old rows are deleted first).
 """
 import json
 import logging
+import re
 import uuid
 
 from sqlalchemy import delete, select
@@ -79,33 +80,64 @@ def parse_global_constants(raw: str) -> dict:
         }
 
 
+_TA_FIELDS = (
+    "style_analysis",
+    "story_framework",
+    "char_network",
+    "world_settings",
+    "main_plots",
+    "stage_division",
+)
+
+
+def _regex_extract_ta_fields(text: str) -> dict:
+    """Extract "field": "value" pairs from a JSON-ish string that failed strict parsing.
+
+    Handles truncated responses: a closing quote/brace may be missing for the last
+    field, so we anchor each capture on the NEXT field name or end-of-text.
+    Recognizes escaped quotes within values.
+    """
+    out: dict[str, str] = {f: "" for f in _TA_FIELDS}
+    names_alt = "|".join(_TA_FIELDS)
+    for i, fname in enumerate(_TA_FIELDS):
+        # Match: "field_name": "....."   where ..... stops at the next field key,
+        # the closing } of the object, or end of string.
+        pattern = (
+            rf'"{fname}"\s*:\s*"'
+            rf'(?P<val>(?:[^"\\]|\\.)*?)'
+            rf'(?="\s*(?:,\s*"(?:{names_alt})"|\}}|$)|$)'
+        )
+        m = re.search(pattern, text, re.DOTALL)
+        if m:
+            raw_val = m.group("val")
+            try:
+                out[fname] = json.loads(f'"{raw_val}"')
+            except json.JSONDecodeError:
+                out[fname] = raw_val
+    return out
+
+
 def parse_task_analysis(raw: str) -> dict:
     """Parse LLM output into task-analysis dict.
 
-    On success: returns all six fields.
-    On failure: puts raw[:800] into style_analysis, everything else empty string.
+    Happy path: strict JSON decode.
+    Fallback: regex-extract each known field from the (possibly truncated) body.
     """
     text = _strip_code_block(raw)
     try:
         data = json.loads(text)
-        return {
-            "style_analysis": data.get("style_analysis", ""),
-            "story_framework": data.get("story_framework", ""),
-            "char_network": data.get("char_network", ""),
-            "world_settings": data.get("world_settings", ""),
-            "main_plots": data.get("main_plots", ""),
-            "stage_division": data.get("stage_division", ""),
-        }
+        return {f: data.get(f, "") for f in _TA_FIELDS}
     except (json.JSONDecodeError, AttributeError):
-        logger.warning("parse_task_analysis: JSON decode failed, using raw-text fallback")
-        return {
-            "style_analysis": raw[:800],
-            "story_framework": "",
-            "char_network": "",
-            "world_settings": "",
-            "main_plots": "",
-            "stage_division": "",
-        }
+        extracted = _regex_extract_ta_fields(text)
+        recovered = sum(1 for v in extracted.values() if v)
+        if recovered:
+            logger.warning(
+                "parse_task_analysis: JSON decode failed; regex-recovered %d/%d fields",
+                recovered, len(_TA_FIELDS),
+            )
+            return extracted
+        logger.warning("parse_task_analysis: JSON decode failed, no fields recovered")
+        return {f: (raw[:800] if f == "style_analysis" else "") for f in _TA_FIELDS}
 
 
 # ---------------------------------------------------------------------------
@@ -177,6 +209,7 @@ async def _call_llm_c(
     task_id: uuid.UUID,
     run_no: int,
     session: AsyncSession,
+    max_tokens: int = 2048,
 ) -> str:
     """Single LLM call with token logging for Stage C."""
     api_key = _get_api_key(model_name)
@@ -187,7 +220,7 @@ async def _call_llm_c(
         return await adapter.generate(
             system=system_prompt,
             user=user_prompt,
-            max_tokens=2048,
+            max_tokens=max_tokens,
         )
 
     response = await retry_with_backoff(_call)
@@ -282,7 +315,7 @@ async def handle_stage_c(task_id: str):
             )
             gc_data = parse_global_constants(raw_gc)
 
-            # 8. Call LLM for task_analysis
+            # 8. Call LLM for task_analysis (6 long-form fields; allow generous budget)
             logger.info("Stage C: calling LLM for task_analysis, task=%s", task_id)
             raw_ta = await _call_llm_c(
                 model_name=model_name,
@@ -291,6 +324,7 @@ async def handle_stage_c(task_id: str):
                 task_id=tid,
                 run_no=task_obj.run_no,
                 session=session,
+                max_tokens=8192,
             )
             ta_data = parse_task_analysis(raw_ta)
 

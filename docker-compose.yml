@@ -34,7 +34,8 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - uploads:/app/uploads
+      - ./uploads:/app/uploads
+      - ./output:/app/output
 
   worker:
     build: ./backend
@@ -46,7 +47,8 @@ services:
       redis:
         condition: service_healthy
     volumes:
-      - uploads:/app/uploads
+      - ./uploads:/app/uploads
+      - ./output:/app/output
     deploy:
       replicas: 2
 
@@ -68,4 +70,3 @@ services:
 volumes:
   pgdata:
   redisdata:
-  uploads:

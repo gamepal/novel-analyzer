@@ -136,3 +136,36 @@ class TestParseTaskAnalysis:
         # empty raw[:800] == ""
         assert result["style_analysis"] == ""
         assert result["story_framework"] == ""
+
+    def test_truncated_json_regex_recovers_partial_fields(self):
+        # Claude returns a markdown-fenced JSON that gets cut off mid-field
+        # because max_tokens was hit. Parser must still recover the fields
+        # it has seen in full.
+        raw = (
+            '```json\n'
+            '{\n'
+            '  "style_analysis": "现代都市言情，节奏紧凑，心理描写细腻。",\n'
+            '  "story_framework": "三幕式结构，层层递进的情感冲突。",\n'
+            '  "char_network": "主角与反派构成双核，配角辅助推进主线。",\n'
+            '  "world_settings": "现代商业社会背景，豪门家族设定。",\n'
+            '  "main_plots": "感情主线贯穿始终，穿插家族恩怨副线。",\n'
+            '  "stage_division": "初识—冲突—分离—重聚四个阶段，每段约15'
+        )  # truncated — no closing quote, comma, brace, or fence
+        result = parse_task_analysis(raw)
+        assert "现代都市言情" in result["style_analysis"]
+        assert "三幕式" in result["story_framework"]
+        assert "双核" in result["char_network"]
+        assert "豪门家族" in result["world_settings"]
+        assert "感情主线" in result["main_plots"]
+        # Last field was truncated mid-value — partial recovery is fine
+        assert "初识" in result["stage_division"]
+
+    def test_truncated_json_escaped_quotes_preserved(self):
+        raw = (
+            '{\n'
+            '  "style_analysis": "对白密集，如\\"走吧\\"这样的短句居多。",\n'
+            '  "story_framework": "经典起承转合"'
+        )  # truncated — no closing brace
+        result = parse_task_analysis(raw)
+        assert '"走吧"' in result["style_analysis"]
+        assert result["story_framework"] == "经典起承转合"
