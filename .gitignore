@@ -9,4 +9,7 @@ node_modules/
 uploads/*
 !uploads/.gitkeep
 .idea/
+.claude/
 *.db
+output/
+frontend/next-env.d.ts
