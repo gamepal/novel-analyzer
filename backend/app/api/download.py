@@ -1,5 +1,6 @@
 import uuid
 from datetime import datetime, timezone
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import PlainTextResponse
@@ -96,10 +97,18 @@ async def download_task(
     date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
     download_filename = f"{base_name}_outline_{date_str}.txt"
 
+    # RFC 5987: ASCII-safe `filename` for old clients + UTF-8 `filename*` for the
+    # rest. Without filename*, Starlette would try to latin-1-encode any non-ASCII
+    # bytes and raise UnicodeEncodeError before the response leaves the app.
+    ascii_fallback = download_filename.encode("ascii", errors="replace").decode("ascii")
+    quoted = quote(download_filename, safe="")
+
     return PlainTextResponse(
         content=outline_text,
         media_type="text/plain; charset=utf-8",
         headers={
-            "Content-Disposition": f'attachment; filename="{download_filename}"'
+            "Content-Disposition": (
+                f'attachment; filename="{ascii_fallback}"; filename*=UTF-8\'\'{quoted}'
+            )
         },
     )
