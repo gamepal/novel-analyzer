@@ -41,18 +41,26 @@ _CHAPTER_SYSTEM = (
     "【核心红线 — 违反任何一条即为失败】\n"
     "1. 严禁虚构：只能基于节点卡素材中已有的情节、人物和场景进行梗概撰写。"
     "绝对不能引入节点卡中不存在的新情节线（如商战、阴谋、战争、军事等）。"
-    "如果素材不足，宁可缩短字数，也不要编造内容。\n"
+    "素材不足时，可以围绕现有素材展开心理描写、环境描写、对话细节，"
+    "把字数补足到目标长度，但不得新增情节或角色。\n"
     "2. 人称一致：统一使用第三人称有限视角。"
     "根据人物信息中标注的性别使用正确的「他」或「她」，全文保持一致，绝对不能混用。\n"
     "3. 正文必须以output_state描述的状态收尾，不得提前或跳过。\n"
     "4. 禁止出现以下内容：流程说明、自我描述、「本章略过」「同上」、"
     "output_state/input_state等标记词。\n"
+    "5. 字数硬约束：本章正文长度必须在 1000–1200 字之间，目标 1100 字。"
+    "通过细化叙述、心理与环境描写来达成长度，禁止灌水式重复或加入虚构情节。\n"
     "\n"
     "【质量要求】\n"
     "- 紧贴节点卡素材，用细腻的叙述展开已有情节\n"
     "- 保持小说的情感基调和类型特征（如言情保持言情、玄幻保持玄幻）\n"
     "- 每章之间情节要自然衔接，不要跳跃式推进"
 )
+
+# Stage E length constraint (Chinese chars, applies to both tiers)
+_TARGET_CHAPTER_CHARS = 1100
+_MIN_CHAPTER_CHARS = 1000
+_MAX_CHAPTER_CHARS = 1200
 
 
 # ---------------------------------------------------------------------------
@@ -132,11 +140,13 @@ def build_chapter_prompt(
         cards_text,
     ]
 
-    if tier == Tier.SHORT:
-        lines += [
-            "",
-            "注意：本书为短篇细粒度解构，字数不足时以实际内容为准，无需撑满下限，不得虚构。",
-        ]
+    lines += [
+        "",
+        f"字数要求：本章正文必须 {_MIN_CHAPTER_CHARS}–{_MAX_CHAPTER_CHARS} 字"
+        f"（目标 {_TARGET_CHAPTER_CHARS} 字）。"
+        "若素材有限，请围绕已有人物的心理、环境、对话细节展开，达到字数范围；"
+        "禁止灌水重复或新增虚构情节。",
+    ]
 
     return "\n".join(lines)
 
@@ -162,7 +172,8 @@ async def _call_llm_e(
         return await adapter.generate(
             system=_CHAPTER_SYSTEM,
             user=user_prompt,
-            max_tokens=1024,
+            # 1100 Chinese chars ≈ 1800-2200 tokens; budget headroom for retries/wrap.
+            max_tokens=3072,
         )
 
     response = await retry_with_backoff(_call)

@@ -4,16 +4,22 @@ from __future__ import annotations
 import re
 from app.models.enums import Tier
 
-_THRESHOLDS = {
-    Tier.SHORT: {"normal_min": 100, "low_density_min": 50, "flag_below": 50},
-    Tier.STANDARD: {"normal_min": 300, "low_density_min": None, "flag_below": 300},
-}
+# Per-chapter length window (Chinese chars). Stage E now targets ~1100 chars
+# regardless of tier, with the LLM constrained to 1000–1200 in the prompt.
+CHAPTER_TARGET_CHARS = 1100
+CHAPTER_MIN_CHARS = 1000
+CHAPTER_MAX_CHARS = 1200
+
 CIRCUIT_BREAKER_LIMIT = 31
 
 
-def check_word_count(word_count: int, tier: Tier) -> list[str]:
-    t = _THRESHOLDS[tier]
-    if word_count < t["flag_below"]:
+def check_word_count(word_count: int, tier: Tier) -> list[str]:  # noqa: ARG001
+    """Flag chapters that fall outside the [CHAPTER_MIN_CHARS, CHAPTER_MAX_CHARS] window.
+
+    `tier` is kept for API compatibility but no longer affects the threshold —
+    Stage E enforces a single uniform length budget across both tiers.
+    """
+    if word_count < CHAPTER_MIN_CHARS or word_count > CHAPTER_MAX_CHARS:
         return ["word_count"]
     return []
 

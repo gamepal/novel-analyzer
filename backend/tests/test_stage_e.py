@@ -16,8 +16,9 @@ def test_build_chapter_prompt_short():
     beat = {"title": "标题", "goal": "目标", "input_state": "起点", "output_state": "终点"}
     gc = {"char_whitelist": []}
     prompt = build_chapter_prompt(5, beat, gc, "上一章结尾", "内容", "框架", Tier.SHORT)
-    assert "短篇" in prompt
     assert "上一章终点" in prompt
+    # Both tiers now share the same 1000–1200 char target.
+    assert "1000" in prompt and "1200" in prompt
 
 
 def test_build_chapter_prompt_chapter1_uses_story_framework():

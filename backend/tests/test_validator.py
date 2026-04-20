@@ -5,44 +5,35 @@ from app.services.validator import (
     check_new_characters,
     check_consistency,
     check_circuit_breaker,
+    CHAPTER_MAX_CHARS,
+    CHAPTER_MIN_CHARS,
     CIRCUIT_BREAKER_LIMIT,
 )
 from app.models.enums import Tier
 
 
 # ---------------------------------------------------------------------------
-# check_word_count
+# check_word_count — single 1000–1200 window for both tiers
 # ---------------------------------------------------------------------------
 
-def test_check_word_count_short_normal():
-    assert check_word_count(150, Tier.SHORT) == []
+def test_check_word_count_in_window():
+    assert check_word_count(1100, Tier.SHORT) == []
+    assert check_word_count(1100, Tier.STANDARD) == []
 
 
-def test_check_word_count_short_low_density():
-    # 70 >= 50 (flag_below) -> not flagged
-    assert check_word_count(70, Tier.SHORT) == []
+def test_check_word_count_below_window_flagged():
+    assert check_word_count(CHAPTER_MIN_CHARS - 1, Tier.SHORT) == ["word_count"]
+    assert check_word_count(CHAPTER_MIN_CHARS - 1, Tier.STANDARD) == ["word_count"]
 
 
-def test_check_word_count_short_flagged():
-    assert check_word_count(30, Tier.SHORT) == ["word_count"]
+def test_check_word_count_above_window_flagged():
+    assert check_word_count(CHAPTER_MAX_CHARS + 1, Tier.SHORT) == ["word_count"]
+    assert check_word_count(CHAPTER_MAX_CHARS + 1, Tier.STANDARD) == ["word_count"]
 
 
-def test_check_word_count_short_exact_boundary():
-    # exactly at flag_below=50 -> not flagged
-    assert check_word_count(50, Tier.SHORT) == []
-
-
-def test_check_word_count_standard_flagged():
-    assert check_word_count(200, Tier.STANDARD) == ["word_count"]
-
-
-def test_check_word_count_standard_normal():
-    assert check_word_count(350, Tier.STANDARD) == []
-
-
-def test_check_word_count_standard_exact_boundary():
-    # exactly at flag_below=300 -> not flagged
-    assert check_word_count(300, Tier.STANDARD) == []
+def test_check_word_count_at_boundaries_not_flagged():
+    assert check_word_count(CHAPTER_MIN_CHARS, Tier.STANDARD) == []
+    assert check_word_count(CHAPTER_MAX_CHARS, Tier.STANDARD) == []
 
 
 # ---------------------------------------------------------------------------
