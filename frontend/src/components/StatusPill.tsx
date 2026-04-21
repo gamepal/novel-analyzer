@@ -6,17 +6,17 @@ export interface StatusMeta {
 }
 
 export const STATUS_META: Record<string, StatusMeta> = {
-  UPLOADED:        { label: "QUEUED",       tone: "neutral" },
-  PROCESSING_B:    { label: "STAGE B",      tone: "active" },
-  PROCESSING_C:    { label: "STAGE C",      tone: "active" },
-  PROCESSING_D:    { label: "STAGE D",      tone: "active" },
-  PROCESSING_E:    { label: "STAGE E",      tone: "active" },
-  PROCESSING_F:    { label: "STAGE F",      tone: "active" },
-  DONE:            { label: "DONE",         tone: "success" },
-  DONE_DEGRADED:   { label: "DONE ↓",       tone: "warn" },
-  FAILED:          { label: "FAILED",       tone: "danger" },
-  OVERLIMIT:       { label: "OVERLIMIT",    tone: "danger" },
-  QUALITY_ERROR:   { label: "QUALITY ERR",  tone: "danger" },
+  UPLOADED:        { label: "排队中",    tone: "neutral" },
+  PROCESSING_B:    { label: "B 阶段",   tone: "active" },
+  PROCESSING_C:    { label: "C 阶段",   tone: "active" },
+  PROCESSING_D:    { label: "D 阶段",   tone: "active" },
+  PROCESSING_E:    { label: "E 阶段",   tone: "active" },
+  PROCESSING_F:    { label: "F 阶段",   tone: "active" },
+  DONE:            { label: "已完成",   tone: "success" },
+  DONE_DEGRADED:   { label: "降级完成", tone: "warn" },
+  FAILED:          { label: "失败",     tone: "danger" },
+  OVERLIMIT:       { label: "超限",     tone: "danger" },
+  QUALITY_ERROR:   { label: "质量异常", tone: "danger" },
 };
 
 function getStatusMeta(status: string): StatusMeta {

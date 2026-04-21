@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, isSessionError } from "@/lib/api";
 import AppShell from "@/components/AppShell";
 
 interface ModelPlan {
@@ -65,16 +65,16 @@ export default function AdminModelPlansPage() {
       }
       const res = await api.createModelPlan(payload);
       if (res.ok) {
-        setSuccess("Model plan created successfully.");
+        setSuccess("模型方案创建成功。");
         setForm(EMPTY_FORM);
         setShowForm(false);
         await loadPlans();
       } else {
         const data = await res.json().catch(() => ({}));
-        setError(data.detail || "Failed to create model plan.");
+        setError(data.detail || "创建模型方案失败。");
       }
-    } catch {
-      setError("Network error.");
+    } catch (err) {
+      if (!isSessionError(err)) setError("网络错误，请重试。");
     } finally {
       setCreating(false);
     }
@@ -102,7 +102,7 @@ export default function AdminModelPlansPage() {
               className="mono"
               style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
             >
-              Admin / Model Plans
+              管理后台 / 模型方案
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>模型方案</h1>
           </div>
@@ -135,7 +135,7 @@ export default function AdminModelPlansPage() {
                       value={form[key]}
                       onChange={(e) => handleChange(key, e.target.value)}
                       className="input"
-                      placeholder={required ? label : `${label} (optional)`}
+                      placeholder={required ? label : `${label}（可选）`}
                     />
                   </div>
                 ))}
@@ -173,7 +173,7 @@ export default function AdminModelPlansPage() {
             <div
               style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}
             >
-              Loading…
+              加载中…
             </div>
           ) : (
             <table className="tbl">

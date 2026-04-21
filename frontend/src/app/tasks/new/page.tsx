@@ -2,7 +2,7 @@
 import { useState, useRef, DragEvent, ChangeEvent, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { api } from "@/lib/api";
+import { api, isSessionError } from "@/lib/api";
 import AppShell from "@/components/AppShell";
 
 interface ModelPlan {
@@ -13,9 +13,31 @@ interface ModelPlan {
   stage_e_primary?: string;
 }
 
+type ItemStatus = "pending" | "uploading" | "ok" | "failed";
+
+interface QueueItem {
+  key: string;
+  file: File;
+  status: ItemStatus;
+  error?: string;
+  taskId?: string;
+}
+
+const MAX_SIZE_BYTES = 5 * 1024 * 1024;
+
+function validateFile(f: File): string {
+  if (!f.name.toLowerCase().endsWith(".txt")) return "仅支持 .txt 文件";
+  if (f.size > MAX_SIZE_BYTES) return "文件超过 5MB 上限";
+  return "";
+}
+
+function fileKey(f: File): string {
+  return `${f.name}:${f.size}:${f.lastModified}`;
+}
+
 export default function NewTaskPage() {
   const router = useRouter();
-  const [file, setFile] = useState<File | null>(null);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
   const [modelPlans, setModelPlans] = useState<ModelPlan[]>([]);
   const [selectedPlan, setSelectedPlan] = useState("");
   const [error, setError] = useState("");
@@ -34,51 +56,110 @@ export default function NewTaskPage() {
     });
   }, []);
 
-  function validateFile(f: File): string {
-    if (!f.name.endsWith(".txt")) return "Only .txt files are accepted.";
-    if (f.size > 5 * 1024 * 1024) return "File must be smaller than 5 MB.";
-    return "";
-  }
-
-  function handleFileChange(f: File) {
-    const err = validateFile(f);
-    if (err) { setError(err); setFile(null); return; }
+  function addFiles(list: FileList | File[]) {
     setError("");
-    setFile(f);
+    const incoming = Array.from(list);
+    setQueue((prev) => {
+      const seen = new Set(prev.map((q) => q.key));
+      const next: QueueItem[] = [...prev];
+      const problems: string[] = [];
+      for (const f of incoming) {
+        const k = fileKey(f);
+        if (seen.has(k)) continue;
+        const err = validateFile(f);
+        if (err) {
+          problems.push(`${f.name}: ${err}`);
+          continue;
+        }
+        next.push({ key: k, file: f, status: "pending" });
+        seen.add(k);
+      }
+      if (problems.length) setError(problems.join("；"));
+      return next;
+    });
   }
 
   function onInputChange(e: ChangeEvent<HTMLInputElement>) {
-    const f = e.target.files?.[0];
-    if (f) handleFileChange(f);
+    if (e.target.files) addFiles(e.target.files);
+    // 允许同样文件再次选择
+    if (inputRef.current) inputRef.current.value = "";
   }
 
   function onDrop(e: DragEvent<HTMLDivElement>) {
     e.preventDefault();
     setDragging(false);
-    const f = e.dataTransfer.files?.[0];
-    if (f) handleFileChange(f);
+    if (e.dataTransfer.files) addFiles(e.dataTransfer.files);
+  }
+
+  function removeItem(key: string) {
+    setQueue((prev) => prev.filter((q) => q.key !== key));
+  }
+
+  function clearDone() {
+    setQueue((prev) => prev.filter((q) => q.status !== "ok"));
   }
 
   async function handleSubmit() {
-    if (!file) { setError("Please select a file."); return; }
-    if (!selectedPlan) { setError("Please select a model plan."); return; }
+    const pendingItems = queue.filter((q) => q.status === "pending" || q.status === "failed");
+    if (pendingItems.length === 0) {
+      setError("请先添加待上传的 TXT 文件");
+      return;
+    }
+    if (!selectedPlan) {
+      setError("请选择模型方案");
+      return;
+    }
     setLoading(true);
     setError("");
-    try {
-      const res = await api.createTask(file, selectedPlan);
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.detail || "Failed to create task.");
-        return;
+
+    for (const item of pendingItems) {
+      setQueue((prev) =>
+        prev.map((q) => (q.key === item.key ? { ...q, status: "uploading", error: undefined } : q)),
+      );
+      try {
+        const res = await api.createTask(item.file, selectedPlan);
+        if (res.ok) {
+          const data = await res.json();
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.key === item.key ? { ...q, status: "ok", taskId: data.id } : q,
+            ),
+          );
+        } else {
+          const body = await res.json().catch(() => ({}));
+          const msg = body.detail || `上传失败 (${res.status})`;
+          setQueue((prev) =>
+            prev.map((q) =>
+              q.key === item.key ? { ...q, status: "failed", error: msg } : q,
+            ),
+          );
+        }
+      } catch (err) {
+        if (isSessionError(err)) {
+          setLoading(false);
+          return;
+        }
+        setQueue((prev) =>
+          prev.map((q) =>
+            q.key === item.key ? { ...q, status: "failed", error: "网络错误" } : q,
+          ),
+        );
       }
-      const data = await res.json();
-      router.push(`/tasks/${data.id}`);
-    } catch {
-      setError("Network error. Please try again.");
-    } finally {
-      setLoading(false);
     }
+
+    setLoading(false);
   }
+
+  const stats = {
+    total: queue.length,
+    pending: queue.filter((q) => q.status === "pending").length,
+    uploading: queue.filter((q) => q.status === "uploading").length,
+    ok: queue.filter((q) => q.status === "ok").length,
+    failed: queue.filter((q) => q.status === "failed").length,
+  };
+
+  const hasWork = stats.pending > 0 || stats.failed > 0;
+  const allDone = stats.total > 0 && stats.ok === stats.total;
 
   return (
     <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "上传任务" }]}>
@@ -98,11 +179,11 @@ export default function NewTaskPage() {
               marginTop: 10,
             }}
           >
-            Workspace / Upload
+            工作台 / 上传
           </div>
           <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>上传任务</h1>
           <div style={{ fontSize: 12, color: "var(--fg-mute)", marginTop: 4 }}>
-            TXT 单文件 ≤ 5MB · 5,000–1,000,000 字 · UTF-8 自动转码 · 模型方案启动后冻结
+            TXT 多文件 ≤ 5MB/个 · 5,000–1,000,000 字 · UTF-8 自动转码 · 模型方案启动后冻结
           </div>
         </div>
 
@@ -128,55 +209,107 @@ export default function NewTaskPage() {
             ref={inputRef}
             type="file"
             accept=".txt"
+            multiple
             style={{ display: "none" }}
             onChange={onInputChange}
           />
           <div className="mono" style={{ fontSize: 28, color: "var(--fg-mute)" }}>↥</div>
-          {file ? (
-            <div style={{ marginTop: 8 }}>
-              <div style={{ fontSize: 14, color: "var(--ok)", fontWeight: 500 }}>{file.name}</div>
-              <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)", marginTop: 4 }}>
-                {(file.size / 1024).toFixed(1)} KB · 就绪
-              </div>
-            </div>
-          ) : (
-            <>
-              <div style={{ fontSize: 14, marginTop: 8 }}>
-                拖拽 TXT 到此处，或{" "}
-                <span style={{ color: "var(--accent)", cursor: "pointer" }}>点击选择</span>
-              </div>
-              <div className="mono" style={{ fontSize: 11, color: "var(--fg-dim)", marginTop: 6 }}>
-                多文件支持 · 相同 SHA-256 视为重复
-              </div>
-            </>
-          )}
+          <div style={{ fontSize: 14, marginTop: 8 }}>
+            拖拽一个或多个 TXT 到此处，或{" "}
+            <span style={{ color: "var(--accent)", cursor: "pointer" }}>点击选择</span>
+          </div>
+          <div className="mono" style={{ fontSize: 11, color: "var(--fg-dim)", marginTop: 6 }}>
+            支持批量上传 · 相同文件自动去重
+          </div>
         </div>
 
-        {/* File pre-check */}
-        {file && (
+        {/* Queue */}
+        {queue.length > 0 && (
           <div className="card">
             <div className="card-h">
-              <span className="t">预检队列 · 1</span>
+              <span className="t">上传队列 · {stats.total}</span>
               <div className="spacer" />
-              <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>通过 1</span>
+              <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
+                待处理 {stats.pending} · 上传中 {stats.uploading} · 成功 {stats.ok} · 失败 {stats.failed}
+              </span>
+              {stats.ok > 0 && (
+                <button
+                  className="btn ghost"
+                  onClick={clearDone}
+                  style={{ marginLeft: 10, fontSize: 11 }}
+                >
+                  清除已完成
+                </button>
+              )}
             </div>
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "1fr 100px 110px",
-                gap: 12,
-                padding: "12px 14px",
-                alignItems: "center",
-              }}
-            >
-              <div>
-                <div style={{ fontSize: 13 }}>{file.name}</div>
-                <div className="mono" style={{ fontSize: 10.5, color: "var(--fg-dim)", marginTop: 2 }}>
-                  {(file.size / 1024).toFixed(1)} KB
+            <div style={{ display: "flex", flexDirection: "column" }}>
+              {queue.map((q) => (
+                <div
+                  key={q.key}
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 100px 110px 60px",
+                    gap: 12,
+                    padding: "10px 14px",
+                    alignItems: "center",
+                    borderTop: "1px solid var(--line)",
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        overflow: "hidden",
+                        textOverflow: "ellipsis",
+                        whiteSpace: "nowrap",
+                      }}
+                    >
+                      {q.file.name}
+                    </div>
+                    <div
+                      className="mono"
+                      style={{ fontSize: 10.5, color: "var(--fg-dim)", marginTop: 2 }}
+                    >
+                      {(q.file.size / 1024).toFixed(1)} KB
+                      {q.status === "failed" && q.error && (
+                        <span style={{ color: "var(--danger)", marginLeft: 8 }}>· {q.error}</span>
+                      )}
+                      {q.status === "ok" && q.taskId && (
+                        <>
+                          {" · "}
+                          <Link
+                            href={`/tasks/${q.taskId}`}
+                            style={{ color: "var(--accent)" }}
+                          >
+                            查看任务
+                          </Link>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                  <span className="pill neutral" style={{ textTransform: "uppercase" }}>TXT</span>
+                  {q.status === "pending" && (
+                    <span className="pill neutral"><span className="dot" />等待</span>
+                  )}
+                  {q.status === "uploading" && (
+                    <span className="pill active"><span className="dot" />上传中</span>
+                  )}
+                  {q.status === "ok" && (
+                    <span className="pill success"><span className="dot" />成功</span>
+                  )}
+                  {q.status === "failed" && (
+                    <span className="pill danger"><span className="dot" />失败</span>
+                  )}
+                  <button
+                    className="btn ghost"
+                    onClick={() => removeItem(q.key)}
+                    disabled={q.status === "uploading"}
+                    style={{ fontSize: 11, padding: "4px 8px" }}
+                  >
+                    移除
+                  </button>
                 </div>
-              </div>
-              <span className="pill neutral" style={{ textTransform: "uppercase" }}>TXT</span>
-              <span className="pill success"><span className="dot" />通过</span>
+              ))}
             </div>
           </div>
         )}
@@ -189,7 +322,7 @@ export default function NewTaskPage() {
           <div className="card-b">
             {modelPlans.length === 0 ? (
               <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
-                Loading model plans…
+                正在加载模型方案…
               </div>
             ) : (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
@@ -255,21 +388,37 @@ export default function NewTaskPage() {
         {error && (
           <div
             className="pill danger"
-            style={{ padding: "8px 12px", fontSize: 12, alignSelf: "flex-start" }}
+            style={{ padding: "8px 12px", fontSize: 12, alignSelf: "flex-start", whiteSpace: "normal" }}
           >
             {error}
           </div>
         )}
 
-        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-          <Link href="/dashboard" className="btn">取消</Link>
-          <button
-            className="btn primary"
-            onClick={handleSubmit}
-            disabled={loading || !file}
-          >
-            {loading ? "上传中…" : "启动任务"}
-          </button>
+        <div style={{ display: "flex", justifyContent: "flex-end", gap: 10, alignItems: "center" }}>
+          {allDone && (
+            <button
+              className="btn primary"
+              onClick={() => router.push("/dashboard")}
+            >
+              返回任务总览
+            </button>
+          )}
+          {!allDone && (
+            <>
+              <Link href="/dashboard" className="btn">取消</Link>
+              <button
+                className="btn primary"
+                onClick={handleSubmit}
+                disabled={loading || !hasWork || !selectedPlan}
+              >
+                {loading
+                  ? `上传中 ${stats.ok}/${stats.total}…`
+                  : stats.failed > 0
+                    ? `重试失败 (${stats.failed})`
+                    : `启动 ${stats.pending} 个任务`}
+              </button>
+            </>
+          )}
         </div>
       </div>
     </AppShell>

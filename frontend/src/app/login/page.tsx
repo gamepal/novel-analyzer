@@ -17,14 +17,14 @@ export default function LoginPage() {
       const res = await api.login(email, password);
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
-        setError(data.detail || "Login failed. Please check your credentials.");
+        setError(data.detail || "登录失败，请检查您的账号和密码。");
         return;
       }
       const data = await res.json();
       setTokens(data.access_token, data.refresh_token);
       window.location.href = "/dashboard";
     } catch {
-      setError("Network error. Please try again.");
+      setError("网络错误，请重试。");
     } finally {
       setLoading(false);
     }
@@ -91,7 +91,7 @@ export default function LoginPage() {
                   style={{ fontSize: 10.5, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.08em" }}
                   htmlFor="email"
                 >
-                  Email
+                  邮箱
                 </label>
                 <input
                   id="email"
@@ -111,7 +111,7 @@ export default function LoginPage() {
                   style={{ fontSize: 10.5, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.08em" }}
                   htmlFor="password"
                 >
-                  Password
+                  密码
                 </label>
                 <input
                   id="password"

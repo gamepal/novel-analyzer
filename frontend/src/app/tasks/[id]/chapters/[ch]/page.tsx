@@ -50,9 +50,9 @@ export default function ChapterDetailPage() {
       const res = await api.adoptVersion(id, chapterNo, version);
       if (res.ok) {
         setVersions((prev) => prev.map((v) => ({ ...v, is_active: v.version === version })));
-        setMessage(`Version ${version} adopted successfully.`);
+        setMessage(`v${version} 已采用。`);
       } else {
-        setMessage("Failed to adopt version.");
+        setMessage("采用版本失败。");
       }
     } finally {
       setAdopting(false);
@@ -67,14 +67,14 @@ export default function ChapterDetailPage() {
     return (
       <AppShell
         crumbs={[
-          { label: "Dashboard", href: "/dashboard" },
-          { label: "Task", href: `/tasks/${id}` },
-          { label: "Chapters", href: `/tasks/${id}/chapters` },
-          { label: `Ch ${chapterNo}` },
+          { label: "任务总览", href: "/dashboard" },
+          { label: "任务详情", href: `/tasks/${id}` },
+          { label: "章节列表", href: `/tasks/${id}/chapters` },
+          { label: `第 ${chapterNo} 章` },
         ]}
       >
         <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
-          Loading…
+          加载中…
         </div>
       </AppShell>
     );
@@ -83,9 +83,9 @@ export default function ChapterDetailPage() {
   return (
     <AppShell
       crumbs={[
-        { label: "Dashboard", href: "/dashboard" },
-        { label: "Task", href: `/tasks/${id}` },
-        { label: "Chapters", href: `/tasks/${id}/chapters` },
+        { label: "任务总览", href: "/dashboard" },
+        { label: "任务详情", href: `/tasks/${id}` },
+        { label: "章节列表", href: `/tasks/${id}/chapters` },
         { label: `第 ${chapterNo} 章` },
       ]}
     >
@@ -100,7 +100,7 @@ export default function ChapterDetailPage() {
               className="mono"
               style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
             >
-              Task · {id.slice(0, 16)} / Chapter Review
+              任务 · {id.slice(0, 16)} / 章节审核
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>
               第 {chapterNo} 章
@@ -125,7 +125,7 @@ export default function ChapterDetailPage() {
           {/* Left: version list */}
           <div style={{ width: 220, flexShrink: 0, display: "flex", flexDirection: "column", gap: 10 }}>
             <div className="card" style={{ overflow: "hidden" }}>
-              <div className="card-h"><span className="t">Versions · {versions.length}</span></div>
+              <div className="card-h"><span className="t">版本列表 · {versions.length}</span></div>
               <div>
                 {versions.map((v) => (
                   <div
@@ -162,7 +162,7 @@ export default function ChapterDetailPage() {
                       </div>
                       <div className="mono" style={{ fontSize: 10, color: "var(--fg-dim)", marginTop: 2 }}>
                         {v.word_count != null ? `${v.word_count}字` : ""}
-                        {v.flag_reason.length > 0 ? " · " + v.flag_reason.length + " flags" : ""}
+                        {v.flag_reason.length > 0 ? " · " + v.flag_reason.length + " 个标记" : ""}
                       </div>
                     </div>
                   </div>
@@ -353,7 +353,7 @@ export default function ChapterDetailPage() {
                 className="card"
                 style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontSize: 12 }}
               >
-                No versions available.
+                暂无版本。
               </div>
             )}
           </div>

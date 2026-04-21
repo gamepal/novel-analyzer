@@ -133,7 +133,7 @@ export default function TaskDetailPage() {
     return (
       <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "任务详情" }]}>
         <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
-          Loading…
+          加载中…
         </div>
       </AppShell>
     );
@@ -143,7 +143,7 @@ export default function TaskDetailPage() {
     return (
       <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "未找到" }]}>
         <div style={{ padding: 40, textAlign: "center", color: "var(--danger)", fontFamily: "var(--font-mono)" }}>
-          Task not found.
+          未找到任务。
         </div>
       </AppShell>
     );
@@ -173,7 +173,7 @@ export default function TaskDetailPage() {
               className="mono"
               style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
             >
-              Task · {task.id.slice(0, 20)} · run {task.run_no}
+              任务 · {task.id.slice(0, 20)} · 第 {task.run_no} 次运行
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600, display: "flex", alignItems: "center", gap: 10 }}>
               {task.file_name || "untitled"}
@@ -214,7 +214,7 @@ export default function TaskDetailPage() {
             <div style={{ flex: 1 }} />
             {task.tokens_used != null && (
               <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
-                {fmtNum(task.tokens_used)} tokens consumed
+                {fmtNum(task.tokens_used)} tokens 已消耗
               </div>
             )}
           </div>
@@ -317,7 +317,7 @@ export default function TaskDetailPage() {
                 <div className="card-h">
                   <span className="t">实时进度</span>
                   <div className="spacer" />
-                  <span className="pill active"><span className="dot" /> STREAM</span>
+                  <span className="pill active"><span className="dot" /> 实时流</span>
                 </div>
                 <div
                   className="card-b"
@@ -437,7 +437,7 @@ export default function TaskDetailPage() {
                 {[
                   {
                     tone: "warn",
-                    label: "Flagged 章节",
+                    label: "已标记章节",
                     value: task.flagged_count ?? 0,
                     cap: 60,
                     desc: "熔断阈值 ≥31",

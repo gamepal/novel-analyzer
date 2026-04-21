@@ -151,7 +151,7 @@ export default function DashboardPage() {
                 textTransform: "uppercase",
               }}
             >
-              Workspace / Dashboard
+              工作台 / 任务总览
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600, letterSpacing: "-0.01em" }}>
               任务总览
@@ -257,7 +257,7 @@ export default function DashboardPage() {
             <div
               style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}
             >
-              Loading…
+              加载中…
             </div>
           ) : (
             <table className="tbl">
@@ -372,7 +372,7 @@ export default function DashboardPage() {
         {data && data.total > data.page_size && (
           <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
             <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
-              Page {data.page} / {Math.ceil(data.total / data.page_size)} · {data.total} 条
+              第 {data.page} / {Math.ceil(data.total / data.page_size)} 页 · 共 {data.total} 条
             </span>
             <div style={{ display: "flex", gap: 8 }}>
               <button

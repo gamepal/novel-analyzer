@@ -183,7 +183,7 @@ export default function ChaptersPage() {
     return (
       <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "任务详情", href: `/tasks/${id}` }, { label: "章节列表" }]}>
         <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
-          Loading…
+          加载中…
         </div>
       </AppShell>
     );
@@ -208,7 +208,7 @@ export default function ChaptersPage() {
               className="mono"
               style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
             >
-              Task · {id.slice(0, 16)} / Chapter Review
+              任务 · {id.slice(0, 16)} / 章节审核
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>章节审核</h1>
             <div className="mono" style={{ fontSize: 11, color: "var(--fg-dim)", marginTop: 4 }}>
@@ -218,13 +218,13 @@ export default function ChaptersPage() {
           <div style={{ flex: 1 }} />
           <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
             <span className="pill success" style={{ fontSize: 10.5 }}>
-              <span className="dot" />{stats.done} done
+              <span className="dot" />{stats.done} 已完成
             </span>
             <span className="pill warn" style={{ fontSize: 10.5 }}>
-              <span className="dot" />{stats.flagged} flagged
+              <span className="dot" />{stats.flagged} 已标记
             </span>
             <span className="pill neutral" style={{ fontSize: 10.5 }}>
-              <span className="dot" />{stats.pending} pending
+              <span className="dot" />{stats.pending} 待处理
             </span>
           </div>
         </div>
@@ -244,9 +244,9 @@ export default function ChaptersPage() {
             {(
               [
                 ["all", `全部 ${chapters.length}`],
-                ["flagged", "flagged"],
-                ["done", "done"],
-                ["pending", "pending"],
+                ["flagged", "已标记"],
+                ["done", "已完成"],
+                ["pending", "待处理"],
               ] as [FilterKey, string][]
             ).map(([k, l]) => (
               <button
@@ -277,14 +277,14 @@ export default function ChaptersPage() {
             style={{ overflow: "hidden", maxHeight: "70vh", display: "flex", flexDirection: "column" }}
           >
             <div className="card-h">
-              <span className="t">Chapters · {filtered.length}</span>
+              <span className="t">章节列表 · {filtered.length}</span>
             </div>
             <div style={{ overflow: "auto", flex: 1 }}>
               {filtered.length === 0 && (
                 <div
                   style={{ padding: 20, textAlign: "center", color: "var(--fg-mute)", fontSize: 12 }}
                 >
-                  No chapters found.
+                  暂无章节。
                 </div>
               )}
               {filtered.map((c) => {
@@ -330,7 +330,7 @@ export default function ChaptersPage() {
                           textOverflow: "ellipsis",
                         }}
                       >
-                        {c.title || `Chapter ${c.chapter}`}
+                        {c.title || `第 ${c.chapter} 章`}
                       </div>
                       <div
                         className="mono"
@@ -342,7 +342,7 @@ export default function ChaptersPage() {
                     </div>
                     {c.flag_reason.length > 0 && (
                       <span className="pill warn" style={{ fontSize: 9.5, padding: "1px 5px" }}>
-                        FLAG
+                        标记
                       </span>
                     )}
                   </div>
@@ -416,7 +416,7 @@ export default function ChaptersPage() {
                   }}
                 >
                   <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
-                    Versions
+                    版本
                   </span>
                   {versions.map((v) => (
                     <button
@@ -474,7 +474,7 @@ export default function ChaptersPage() {
                       fontSize: 12,
                     }}
                   >
-                    Loading…
+                    加载中…
                   </div>
                 )}
                 {contentError && (
@@ -587,7 +587,7 @@ export default function ChaptersPage() {
               className="card"
               style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontSize: 12 }}
             >
-              Select a chapter to inspect
+              请选择一个章节查看内容
             </div>
           )}
         </div>

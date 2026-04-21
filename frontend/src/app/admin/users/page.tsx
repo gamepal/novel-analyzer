@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, isSessionError } from "@/lib/api";
 import AppShell from "@/components/AppShell";
 
 interface User {
@@ -44,7 +44,7 @@ export default function AdminUsersPage() {
     try {
       const res = await api.createUser(email, password, role);
       if (res.ok) {
-        setSuccess("User created successfully.");
+        setSuccess("用户创建成功。");
         setEmail("");
         setPassword("");
         setRole("user");
@@ -52,10 +52,10 @@ export default function AdminUsersPage() {
         await loadUsers();
       } else {
         const data = await res.json().catch(() => ({}));
-        setError(data.detail || "Failed to create user.");
+        setError(data.detail || "创建用户失败。");
       }
-    } catch {
-      setError("Network error.");
+    } catch (err) {
+      if (!isSessionError(err)) setError("网络错误，请重试。");
     } finally {
       setCreating(false);
     }
@@ -73,7 +73,7 @@ export default function AdminUsersPage() {
               className="mono"
               style={{ fontSize: 10.5, letterSpacing: "0.12em", color: "var(--fg-mute)", textTransform: "uppercase" }}
             >
-              Admin / Users
+              管理后台 / 用户管理
             </div>
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>用户管理</h1>
           </div>
@@ -100,7 +100,7 @@ export default function AdminUsersPage() {
                     style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
                     htmlFor="new-email"
                   >
-                    Email <span style={{ color: "var(--danger)" }}>*</span>
+                    邮箱 <span style={{ color: "var(--danger)" }}>*</span>
                   </label>
                   <input
                     id="new-email"
@@ -118,7 +118,7 @@ export default function AdminUsersPage() {
                     style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
                     htmlFor="new-password"
                   >
-                    Password <span style={{ color: "var(--danger)" }}>*</span>
+                    密码 <span style={{ color: "var(--danger)" }}>*</span>
                   </label>
                   <input
                     id="new-password"
@@ -136,7 +136,7 @@ export default function AdminUsersPage() {
                     style={{ fontSize: 10, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.06em" }}
                     htmlFor="new-role"
                   >
-                    Role
+                    角色
                   </label>
                   <select
                     id="new-role"
@@ -183,7 +183,7 @@ export default function AdminUsersPage() {
             <div
               style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}
             >
-              Loading…
+              加载中…
             </div>
           ) : (
             <table className="tbl">
