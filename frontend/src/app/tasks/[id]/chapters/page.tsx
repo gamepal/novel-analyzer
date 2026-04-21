@@ -181,7 +181,7 @@ export default function ChaptersPage() {
 
   if (loading) {
     return (
-      <AppShell crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Task", href: `/tasks/${id}` }, { label: "章节审核" }]}>
+      <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "任务详情", href: `/tasks/${id}` }, { label: "章节列表" }]}>
         <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
           Loading…
         </div>
@@ -192,9 +192,9 @@ export default function ChaptersPage() {
   return (
     <AppShell
       crumbs={[
-        { label: "Dashboard", href: "/dashboard" },
-        { label: "Task", href: `/tasks/${id}` },
-        { label: "章节审核" },
+        { label: "任务总览", href: "/dashboard" },
+        { label: "任务详情", href: `/tasks/${id}` },
+        { label: "章节列表" },
       ]}
     >
       <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>

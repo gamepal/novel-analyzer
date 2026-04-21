@@ -81,18 +81,18 @@ export default function AdminModelPlansPage() {
   }
 
   const fields: Array<{ key: keyof typeof EMPTY_FORM; label: string; required?: boolean }> = [
-    { key: "plan_name", label: "Plan Name", required: true },
-    { key: "stage_b_primary", label: "Stage B Primary", required: true },
-    { key: "stage_b_fallback", label: "Stage B Fallback" },
-    { key: "stage_cd_primary", label: "Stage C/D Primary", required: true },
-    { key: "stage_cd_fallback", label: "Stage C/D Fallback" },
-    { key: "stage_e_primary", label: "Stage E Primary", required: true },
-    { key: "stage_e_fallback", label: "Stage E Fallback" },
+    { key: "plan_name", label: "方案名", required: true },
+    { key: "stage_b_primary", label: "Stage B 主模型", required: true },
+    { key: "stage_b_fallback", label: "Stage B 兜底" },
+    { key: "stage_cd_primary", label: "Stage C/D 主模型", required: true },
+    { key: "stage_cd_fallback", label: "Stage C/D 兜底" },
+    { key: "stage_e_primary", label: "Stage E 主模型", required: true },
+    { key: "stage_e_fallback", label: "Stage E 兜底" },
   ];
 
   return (
     <AppShell
-      crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Admin" }, { label: "模型方案" }]}
+      crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "管理后台" }, { label: "模型方案" }]}
     >
       <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>
         {/* Header */}
@@ -179,7 +179,7 @@ export default function AdminModelPlansPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Plan</th>
+                  <th>方案</th>
                   <th>B 主 / 兜底</th>
                   <th>C·D 主 / 兜底</th>
                   <th>E 主 / 兜底</th>

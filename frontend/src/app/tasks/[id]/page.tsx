@@ -131,7 +131,7 @@ export default function TaskDetailPage() {
 
   if (loading) {
     return (
-      <AppShell crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Task" }]}>
+      <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "任务详情" }]}>
         <div style={{ padding: 40, textAlign: "center", color: "var(--fg-mute)", fontFamily: "var(--font-mono)", fontSize: 12 }}>
           Loading…
         </div>
@@ -141,7 +141,7 @@ export default function TaskDetailPage() {
 
   if (!task) {
     return (
-      <AppShell crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Not Found" }]}>
+      <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "未找到" }]}>
         <div style={{ padding: 40, textAlign: "center", color: "var(--danger)", fontFamily: "var(--font-mono)" }}>
           Task not found.
         </div>
@@ -158,7 +158,7 @@ export default function TaskDetailPage() {
   return (
     <AppShell
       crumbs={[
-        { label: "Dashboard", href: "/dashboard" },
+        { label: "任务总览", href: "/dashboard" },
         { label: task.file_name || task.id },
       ]}
     >
@@ -315,7 +315,7 @@ export default function TaskDetailPage() {
             {progress && task.status.startsWith("PROCESSING_") && (
               <div className="card">
                 <div className="card-h">
-                  <span className="t">Live Progress</span>
+                  <span className="t">实时进度</span>
                   <div className="spacer" />
                   <span className="pill active"><span className="dot" /> STREAM</span>
                 </div>
@@ -349,28 +349,28 @@ export default function TaskDetailPage() {
 
             {/* Task info card */}
             <div className="card">
-              <div className="card-h"><span className="t">Task Info</span></div>
+              <div className="card-h"><span className="t">任务信息</span></div>
               <div className="card-b">
                 <dl className="kv">
-                  <dt>File Name</dt>
+                  <dt>文件名</dt>
                   <dd>{task.file_name || "—"}</dd>
-                  <dt>Status</dt>
+                  <dt>状态</dt>
                   <dd><StatusPill status={task.status} /></dd>
-                  <dt>Word Count</dt>
+                  <dt>字数</dt>
                   <dd className="mono tnum">{fmtWords(task.word_count)}</dd>
-                  <dt>Tier</dt>
+                  <dt>等级</dt>
                   <dd>
                     <span className="pill neutral" style={{ textTransform: "uppercase" }}>
                       {task.tier || "—"}
                     </span>
                   </dd>
-                  <dt>Created</dt>
+                  <dt>创建时间</dt>
                   <dd className="mono tnum" style={{ fontSize: 11.5 }}>
                     {new Date(task.created_at).toLocaleString("zh-CN", { hour12: false })}
                   </dd>
                   {task.completed_at && (
                     <>
-                      <dt>Completed</dt>
+                      <dt>完成时间</dt>
                       <dd className="mono tnum" style={{ fontSize: 11.5 }}>
                         {new Date(task.completed_at).toLocaleString("zh-CN", { hour12: false })}
                       </dd>
@@ -385,14 +385,14 @@ export default function TaskDetailPage() {
           <div style={{ display: "flex", flexDirection: "column", gap: 16 }}>
             {/* Runtime */}
             <div className="card">
-              <div className="card-h"><span className="t">Runtime</span></div>
+              <div className="card-h"><span className="t">运行信息</span></div>
               <div className="card-b">
                 <dl className="kv">
-                  <dt>Model Plan</dt>
+                  <dt>模型方案</dt>
                   <dd className="mono" style={{ fontSize: 11 }}>{task.model_plan_id || "—"}</dd>
-                  <dt>Run</dt>
+                  <dt>运行</dt>
                   <dd className="mono">#{task.run_no}</dd>
-                  <dt>E Done</dt>
+                  <dt>E 阶段完成</dt>
                   <dd className="mono tnum">{task.e_group_done != null ? `${task.e_group_done}/60` : "—"}</dd>
                 </dl>
               </div>
@@ -427,7 +427,7 @@ export default function TaskDetailPage() {
             {/* Quality Flags */}
             <div className="card">
               <div className="card-h">
-                <span className="t">Quality Flags</span>
+                <span className="t">质量标记</span>
                 <div className="spacer" />
                 <span className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
                   {task.flagged_count ?? 0}/60

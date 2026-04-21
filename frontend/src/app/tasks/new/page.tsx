@@ -81,7 +81,7 @@ export default function NewTaskPage() {
   }
 
   return (
-    <AppShell crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "上传任务" }]}>
+    <AppShell crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "上传任务" }]}>
       <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16, maxWidth: 900 }}>
         {/* Header */}
         <div>

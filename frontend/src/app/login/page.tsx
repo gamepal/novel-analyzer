@@ -81,7 +81,7 @@ export default function LoginPage() {
         {/* Login card */}
         <div className="card">
           <div className="card-h">
-            <span className="t">Sign In</span>
+            <span className="t">登录</span>
           </div>
           <div className="card-b">
             <form onSubmit={handleSubmit} style={{ display: "flex", flexDirection: "column", gap: 14 }}>
@@ -140,7 +140,7 @@ export default function LoginPage() {
                 className="btn primary"
                 style={{ width: "100%", justifyContent: "center", padding: "8px 12px", fontSize: 13 }}
               >
-                {loading ? "Signing in…" : "Sign In"}
+                {loading ? "登录中…" : "登录"}
               </button>
             </form>
           </div>

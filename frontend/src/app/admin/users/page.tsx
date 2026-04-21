@@ -63,7 +63,7 @@ export default function AdminUsersPage() {
 
   return (
     <AppShell
-      crumbs={[{ label: "Dashboard", href: "/dashboard" }, { label: "Admin" }, { label: "用户管理" }]}
+      crumbs={[{ label: "任务总览", href: "/dashboard" }, { label: "管理后台" }, { label: "用户管理" }]}
     >
       <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 16 }}>
         {/* Header */}
@@ -189,9 +189,9 @@ export default function AdminUsersPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>Email</th>
-                  <th style={{ width: 120 }}>Role</th>
-                  <th style={{ width: 160 }}>Created</th>
+                  <th>邮箱</th>
+                  <th style={{ width: 120 }}>角色</th>
+                  <th style={{ width: 160 }}>创建时间</th>
                 </tr>
               </thead>
               <tbody>

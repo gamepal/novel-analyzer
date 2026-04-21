@@ -133,7 +133,7 @@ export default function DashboardPage() {
 
   return (
     <AppShell
-      crumbs={[{ label: "Dashboard" }]}
+      crumbs={[{ label: "任务总览" }]}
       taskCount={data?.total}
       runningCount={allCounts.running}
       doneCount={allCounts.done}
@@ -263,13 +263,13 @@ export default function DashboardPage() {
             <table className="tbl">
               <thead>
                 <tr>
-                  <th>TASK / FILE</th>
-                  <th style={{ width: 140 }}>STATUS</th>
-                  <th style={{ width: 200 }}>PROGRESS</th>
-                  <th style={{ width: 110 }}>WORDS</th>
-                  <th style={{ width: 110 }}>TIER</th>
-                  <th style={{ width: 140 }}>TOKENS</th>
-                  <th style={{ width: 80 }}>FLAG</th>
+                  <th>任务 / 文件</th>
+                  <th style={{ width: 140 }}>状态</th>
+                  <th style={{ width: 200 }}>进度</th>
+                  <th style={{ width: 110 }}>字数</th>
+                  <th style={{ width: 110 }}>等级</th>
+                  <th style={{ width: 140 }}>令牌</th>
+                  <th style={{ width: 80 }}>标记</th>
                   <th style={{ width: 60 }}></th>
                 </tr>
               </thead>
