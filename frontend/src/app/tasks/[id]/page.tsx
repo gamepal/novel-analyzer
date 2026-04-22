@@ -74,6 +74,45 @@ function getPipelineStages(status: string): Array<{ key: string; status: "done" 
 const FAILED_STATUSES = ["FAILED", "OVERLIMIT", "QUALITY_ERROR"];
 const DONE_STATUSES = ["DONE", "DONE_DEGRADED"];
 
+interface FlaggedChapter {
+  chapter: number;
+  title: string | null;
+  word_count: number | null;
+  flag_reason: string[];
+}
+
+const FLAG_REASON_LABELS: Record<string, string> = {
+  word_count: "字数不在 900–1300 区间",
+  new_character: "出现白名单外的新角色",
+  consistency_flag: "与前后章一致性异常",
+};
+
+function describeFlag(reason: string): string {
+  return FLAG_REASON_LABELS[reason] ?? reason;
+}
+
+function describeFailure(status: string, flaggedCount: number): { title: string; detail: string } {
+  if (status === "QUALITY_ERROR") {
+    return {
+      title: "质量熔断器触发",
+      detail: `已标记章节数 ${flaggedCount} 已达到熔断阈值（≥31），Stage E 主动终止以避免继续浪费 token。请检查下方标记原因，调整模型/提示词后手动重启任务。`,
+    };
+  }
+  if (status === "OVERLIMIT") {
+    return {
+      title: "Token 超限",
+      detail: "任务累计消耗的 token 数已超过预算上限。可在后台调整模型方案（改用更便宜的 fallback）或缩短原文后重跑。",
+    };
+  }
+  if (status === "FAILED") {
+    return {
+      title: "任务运行失败",
+      detail: "某个阶段抛出不可恢复异常。详细错误请查看 worker 日志（`docker compose logs worker` 或管理后台的审计日志）。可尝试手动重启。",
+    };
+  }
+  return { title: "任务异常", detail: "" };
+}
+
 export default function TaskDetailPage() {
   const { id } = useParams<{ id: string }>();
   const router = useRouter();
@@ -82,6 +121,7 @@ export default function TaskDetailPage() {
   const [restarting, setRestarting] = useState(false);
   const [isAdmin, setIsAdmin] = useState(false);
   const [downloading, setDownloading] = useState(false);
+  const [flaggedChapters, setFlaggedChapters] = useState<FlaggedChapter[]>([]);
   const rawProgress = useTaskWebSocket(id);
   const progress = rawProgress as WsProgress | null;
 
@@ -96,6 +136,20 @@ export default function TaskDetailPage() {
       setLoading(false);
     });
   }, [id, router]);
+
+  useEffect(() => {
+    if (!task || !FAILED_STATUSES.includes(task.status)) return;
+    let cancelled = false;
+    api.getChapters(id).then(async (res) => {
+      if (!res.ok) return;
+      const chs: FlaggedChapter[] = await res.json();
+      if (cancelled) return;
+      setFlaggedChapters(
+        chs.filter((c) => (c.flag_reason?.length ?? 0) > 0),
+      );
+    }).catch(() => { /* 401/网络已由全局模态兜底 */ });
+    return () => { cancelled = true; };
+  }, [task, id]);
 
   async function handleDownload() {
     if (!task) return;
@@ -201,6 +255,98 @@ export default function TaskDetailPage() {
             </button>
           )}
         </div>
+
+        {/* Failure reason banner */}
+        {FAILED_STATUSES.includes(task.status) && (() => {
+          const info = describeFailure(task.status, task.flagged_count ?? 0);
+          return (
+            <div
+              className="card"
+              style={{
+                borderColor: "color-mix(in oklch, var(--danger) 45%, var(--line))",
+                background: "color-mix(in oklch, var(--danger) 6%, var(--bg))",
+              }}
+            >
+              <div className="card-h">
+                <span className="t" style={{ color: "var(--danger)" }}>
+                  ⚠ {info.title}
+                </span>
+                <div className="spacer" />
+                <StatusPill status={task.status} />
+              </div>
+              <div className="card-b" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+                <div style={{ fontSize: 13, lineHeight: 1.6, color: "var(--fg)" }}>
+                  {info.detail}
+                </div>
+
+                {task.status === "QUALITY_ERROR" && flaggedChapters.length > 0 && (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <div
+                      className="mono"
+                      style={{ fontSize: 10.5, color: "var(--fg-mute)", textTransform: "uppercase", letterSpacing: "0.08em" }}
+                    >
+                      已标记章节 · {flaggedChapters.length}
+                    </div>
+                    <div
+                      style={{
+                        maxHeight: 220,
+                        overflow: "auto",
+                        border: "1px solid var(--line)",
+                        borderRadius: 4,
+                      }}
+                    >
+                      <table className="tbl" style={{ margin: 0 }}>
+                        <thead>
+                          <tr>
+                            <th style={{ width: 70 }}>章节</th>
+                            <th style={{ width: 80 }}>字数</th>
+                            <th>标记原因</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {flaggedChapters.map((c) => (
+                            <tr key={c.chapter}>
+                              <td className="mono tnum" style={{ fontSize: 11 }}>
+                                第 {c.chapter} 章
+                              </td>
+                              <td className="mono tnum" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
+                                {c.word_count ?? "—"}
+                              </td>
+                              <td>
+                                <div style={{ display: "flex", flexWrap: "wrap", gap: 4 }}>
+                                  {c.flag_reason.map((r, i) => (
+                                    <span
+                                      key={i}
+                                      className="pill warn"
+                                      style={{ fontSize: 10.5, padding: "2px 8px" }}
+                                    >
+                                      {describeFlag(r)}
+                                    </span>
+                                  ))}
+                                </div>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                )}
+
+                <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                  <Link href={`/tasks/${task.id}/chapters`} className="btn sm">
+                    打开章节审核
+                  </Link>
+                  {isAdmin && (
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--fg-dim)" }}>
+                      管理员可点右上角「重启任务」重跑流水线
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })()}
 
         {/* Pipeline row */}
         <div className="card" style={{ padding: 16 }}>

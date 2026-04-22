@@ -13,7 +13,7 @@ from app.models.enums import Tier
 
 
 # ---------------------------------------------------------------------------
-# check_word_count — single 1000–1200 window for both tiers
+# check_word_count — single 900–1300 audit window for both tiers
 # ---------------------------------------------------------------------------
 
 def test_check_word_count_in_window():

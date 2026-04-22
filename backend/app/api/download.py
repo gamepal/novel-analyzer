@@ -92,10 +92,12 @@ async def download_task(
 
     outline_text = assemble_outline(task_info, analysis_dict, chapters)
 
-    # Build filename: {original_name_without_txt}_outline_{YYYYMMDD}.txt
+    # Build filename: {original_name_without_txt}_60chapters_{YYYYMMDD}.txt
+    # 创建日期 = 任务创建时间（task.created_at），不是下载时间。
     base_name = (task.file_name or "upload.txt").removesuffix(".txt")
-    date_str = datetime.now(timezone.utc).strftime("%Y%m%d")
-    download_filename = f"{base_name}_outline_{date_str}.txt"
+    created = task.created_at or datetime.now(timezone.utc)
+    date_str = created.strftime("%Y%m%d")
+    download_filename = f"{base_name}_60chapters_{date_str}.txt"
 
     # RFC 5987: ASCII-safe `filename` for old clients + UTF-8 `filename*` for the
     # rest. Without filename*, Starlette would try to latin-1-encode any non-ASCII

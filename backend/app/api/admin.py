@@ -1,7 +1,9 @@
 import uuid
 
+from datetime import datetime
+
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_db, require_admin
@@ -99,6 +101,54 @@ async def create_model_plan(
     await db.commit()
     await db.refresh(plan)
     return ModelPlanResponse.model_validate(plan)
+
+
+@router.put("/model-plans/{plan_id}", response_model=ModelPlanResponse)
+async def update_model_plan(
+    plan_id: uuid.UUID,
+    body: ModelPlanRequest,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> ModelPlanResponse:
+    plan = await db.get(ModelPlan, plan_id)
+    if plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型方案不存在")
+
+    plan.plan_name = body.plan_name
+    plan.stage_b_primary = body.stage_b_primary or ""
+    plan.stage_b_fallback = body.stage_b_fallback or ""
+    plan.stage_cd_primary = body.stage_cd_primary or ""
+    plan.stage_cd_fallback = body.stage_cd_fallback or ""
+    plan.stage_e_primary = body.stage_e_primary or ""
+    plan.stage_e_fallback = body.stage_e_fallback or ""
+    plan.updated_at = datetime.utcnow()
+    await db.commit()
+    await db.refresh(plan)
+    return ModelPlanResponse.model_validate(plan)
+
+
+@router.delete("/model-plans/{plan_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_model_plan(
+    plan_id: uuid.UUID,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db),
+) -> None:
+    plan = await db.get(ModelPlan, plan_id)
+    if plan is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="模型方案不存在")
+
+    ref_count_result = await db.execute(
+        select(func.count()).select_from(Task).where(Task.model_plan_id == plan_id)
+    )
+    ref_count = ref_count_result.scalar_one()
+    if ref_count > 0:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"该方案被 {ref_count} 个任务引用，无法删除",
+        )
+
+    await db.delete(plan)
+    await db.commit()
 
 
 @router.post("/tasks/{task_id}/restart")

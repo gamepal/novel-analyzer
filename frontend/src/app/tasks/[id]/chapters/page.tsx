@@ -52,6 +52,7 @@ export default function ChaptersPage() {
   const [contentError, setContentError] = useState("");
   const [regenOpen, setRegenOpen] = useState(false);
   const [regenPrompt, setRegenPrompt] = useState("");
+  const [regenIntensity, setRegenIntensity] = useState<10 | 30 | 50>(30);
   const [regenLoading, setRegenLoading] = useState(false);
   const [regenError, setRegenError] = useState("");
   const [regenNotice, setRegenNotice] = useState("");
@@ -119,16 +120,16 @@ export default function ChaptersPage() {
 
   async function handleRegenerate() {
     if (selectedCh == null) return;
-    const prompt = regenPrompt.trim();
-    if (!prompt) {
-      setRegenError("请输入提示词");
-      return;
-    }
     setRegenLoading(true);
     setRegenError("");
     setRegenNotice("");
     try {
-      const res = await api.regenerateChapter(id, selectedCh, prompt);
+      const res = await api.regenerateChapter(
+        id,
+        selectedCh,
+        regenPrompt.trim(),
+        regenIntensity,
+      );
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
         setRegenError(data.detail || `请求失败 (HTTP ${res.status})`);
@@ -137,7 +138,9 @@ export default function ChaptersPage() {
       const newVer: ActiveVersion = await res.json();
       setVersions((prev) => [...prev, newVer]);
       setSelectedVer(newVer.version);
-      setRegenNotice(`v${newVer.version} 已生成 · ${newVer.word_count ?? 0}字 · 状态 ${newVer.status}`);
+      setRegenNotice(
+        `v${newVer.version} 已生成 · 改写幅度 ${regenIntensity}% · ${newVer.word_count ?? 0}字 · 状态 ${newVer.status}`,
+      );
       setRegenPrompt("");
       setRegenOpen(false);
     } catch {
@@ -528,10 +531,67 @@ export default function ChaptersPage() {
                     padding: "12px 14px",
                     display: "flex",
                     flexDirection: "column",
-                    gap: 8,
+                    gap: 10,
                     background: "var(--bg-elev)",
                   }}
                 >
+                  <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+                    <label
+                      className="mono"
+                      style={{
+                        fontSize: 10,
+                        color: "var(--fg-mute)",
+                        textTransform: "uppercase",
+                        letterSpacing: "0.08em",
+                      }}
+                    >
+                      改写幅度（字数区间 1000–1200 不变）
+                    </label>
+                    <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
+                      {([
+                        [10, "10% · 轻度润色", "保留结构、动作序列、对白要点；仅调整句式与细节"],
+                        [30, "30% · 中度改写", "保留 input/output_state 与核心冲突；过场与内心可重写"],
+                        [50, "50% · 深度改写", "同 Beat Sheet 内重新布局场景与细节，仍以 output_state 收束"],
+                      ] as [10 | 30 | 50, string, string][]).map(([val, title, hint]) => {
+                        const selected = regenIntensity === val;
+                        return (
+                          <button
+                            key={val}
+                            type="button"
+                            onClick={() => setRegenIntensity(val)}
+                            disabled={regenLoading}
+                            className="btn sm"
+                            style={{
+                              flex: "1 1 200px",
+                              minWidth: 180,
+                              display: "flex",
+                              flexDirection: "column",
+                              alignItems: "flex-start",
+                              padding: "8px 10px",
+                              gap: 2,
+                              textAlign: "left",
+                              borderColor: selected
+                                ? "color-mix(in oklch, var(--accent) 55%, transparent)"
+                                : "var(--line)",
+                              background: selected
+                                ? "color-mix(in oklch, var(--accent) 8%, var(--bg))"
+                                : "var(--bg)",
+                              color: "var(--fg)",
+                            }}
+                          >
+                            <span style={{ fontSize: 12, fontWeight: 600 }}>{title}</span>
+                            <span
+                              className="mono"
+                              style={{ fontSize: 10, color: "var(--fg-dim)", lineHeight: 1.4 }}
+                            >
+                              {hint}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
                   <label
                     className="mono"
                     style={{
@@ -539,9 +599,10 @@ export default function ChaptersPage() {
                       color: "var(--fg-mute)",
                       textTransform: "uppercase",
                       letterSpacing: "0.08em",
+                      marginTop: 4,
                     }}
                   >
-                    重新生成提示词（最多 500 字 · 不会突破系统红线）
+                    附加提示词（可选 · 最多 500 字 · 不会突破系统红线）
                   </label>
                   <textarea
                     className="input"
@@ -574,9 +635,11 @@ export default function ChaptersPage() {
                     <button
                       className="btn primary sm"
                       onClick={handleRegenerate}
-                      disabled={regenLoading || !regenPrompt.trim()}
+                      disabled={regenLoading}
                     >
-                      {regenLoading ? "生成中… (~10-30s)" : "提交生成"}
+                      {regenLoading
+                        ? "生成中… (~10-30s)"
+                        : `提交生成 · ${regenIntensity}%`}
                     </button>
                   </div>
                 </div>

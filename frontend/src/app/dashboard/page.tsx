@@ -66,9 +66,27 @@ function getBarTone(status: string): string {
 
 type FilterKey = "all" | "running" | "done" | "fail";
 
+interface Throughput {
+  buckets: number[];
+  bucket_count: number;
+  window_start: string;
+  window_end: string;
+  today_total: number;
+  current_hour_total: number;
+}
+
+interface StatusCounts {
+  total: number;
+  running: number;
+  done: number;
+  failed: number;
+}
+
 export default function DashboardPage() {
   const router = useRouter();
   const [data, setData] = useState<TasksResponse | null>(null);
+  const [throughputData, setThroughputData] = useState<Throughput | null>(null);
+  const [statusCounts, setStatusCounts] = useState<StatusCounts | null>(null);
   const [page, setPage] = useState(1);
   const [filter, setFilter] = useState<FilterKey>("all");
   const [search, setSearch] = useState("");
@@ -104,14 +122,44 @@ export default function DashboardPage() {
     return () => clearInterval(interval);
   }, [loadTasks]);
 
+  useEffect(() => {
+    let cancelled = false;
+    async function loadThroughput() {
+      try {
+        const res = await api.getThroughput();
+        if (res.ok && !cancelled) {
+          setThroughputData(await res.json());
+        }
+      } catch { /* handled by session modal */ }
+    }
+    loadThroughput();
+    const interval = setInterval(loadThroughput, 60_000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function loadStatusCounts() {
+      try {
+        const res = await api.getStatusCounts();
+        if (res.ok && !cancelled) {
+          setStatusCounts(await res.json());
+        }
+      } catch { /* handled by session modal */ }
+    }
+    loadStatusCounts();
+    const interval = setInterval(loadStatusCounts, 10_000);
+    return () => { cancelled = true; clearInterval(interval); };
+  }, []);
+
   const tasks = data?.tasks ?? [];
 
-  // Compute kpis from ALL tasks (use data?.total counts when filtered)
+  // KPI 全量真值来自 /stats/status-counts（不受筛选/分页影响）；统计接口未到位时回退为 0。
   const allCounts = {
-    total: data?.total ?? 0,
-    running: tasks.filter((t) => t.status.startsWith("PROCESSING") || t.status === "UPLOADED").length,
-    done: tasks.filter((t) => t.status === "DONE" || t.status === "DONE_DEGRADED").length,
-    fail: tasks.filter((t) => ["FAILED", "OVERLIMIT", "QUALITY_ERROR"].includes(t.status)).length,
+    total: statusCounts?.total ?? 0,
+    running: statusCounts?.running ?? 0,
+    done: statusCounts?.done ?? 0,
+    fail: statusCounts?.failed ?? 0,
   };
 
   const filtered =
@@ -124,7 +172,17 @@ export default function DashboardPage() {
         )
       : tasks;
 
-  const throughput = [2, 3, 4, 5, 6, 4, 7, 9, 8, 6, 7, 5, 8, 7, 4];
+  const throughput = throughputData?.buckets ?? new Array(15).fill(0);
+  const throughputMax = Math.max(1, ...throughput);
+  const throughputLabels = (() => {
+    if (!throughputData) return { start: "—", mid: "—", end: "—" };
+    const end = new Date(throughputData.window_end);
+    const start = new Date(throughputData.window_start);
+    const mid = new Date((end.getTime() + start.getTime()) / 2);
+    const fmt = (d: Date) =>
+      `${String(d.getHours()).padStart(2, "0")}:00`;
+    return { start: fmt(start), mid: fmt(mid), end: fmt(end) };
+  })();
 
   function handleLogout() {
     localStorage.removeItem("token");
@@ -134,9 +192,9 @@ export default function DashboardPage() {
   return (
     <AppShell
       crumbs={[{ label: "任务总览" }]}
-      taskCount={data?.total}
-      runningCount={allCounts.running}
-      doneCount={allCounts.done}
+      taskCount={statusCounts?.total}
+      runningCount={statusCounts?.running}
+      doneCount={statusCounts?.done}
     >
       <div style={{ padding: 22, display: "flex", flexDirection: "column", gap: 18 }}>
         {/* Header */}
@@ -167,37 +225,51 @@ export default function DashboardPage() {
 
         {/* KPIs + throughput */}
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr 1.4fr", gap: 12 }}>
-          <Kpi label="总任务" value={data?.total ?? "—"} sub="全部任务" tone="neutral" />
+          <Kpi label="总任务" value={statusCounts?.total ?? "—"} sub="全部任务" tone="neutral" />
           <Kpi label="处理中" value={allCounts.running} sub="含排队" tone="active" />
           <Kpi label="完成" value={allCounts.done} sub="含降级" tone="success" />
           <Kpi label="异常" value={allCounts.fail} sub="需处理" tone="danger" />
           <div className="card" style={{ padding: 12 }}>
             <div
               className="mono"
-              style={{ fontSize: 10, letterSpacing: "0.1em", color: "var(--fg-mute)", textTransform: "uppercase" }}
+              style={{
+                fontSize: 10,
+                letterSpacing: "0.1em",
+                color: "var(--fg-mute)",
+                textTransform: "uppercase",
+                display: "flex",
+                justifyContent: "space-between",
+              }}
             >
-              Throughput · 今日 / 小时
+              <span>吞吐 · 近 15 小时</span>
+              <span>
+                今日 {throughputData?.today_total ?? 0} · 本小时 {throughputData?.current_hour_total ?? 0}
+              </span>
             </div>
             <div style={{ display: "flex", alignItems: "flex-end", gap: 2, height: 42, marginTop: 8 }}>
-              {throughput.map((v, i) => (
-                <div
-                  key={i}
-                  style={{
-                    flex: 1,
-                    height: `${(v / 10) * 100}%`,
-                    background: i === 8 ? "var(--accent)" : "var(--line)",
-                    borderRadius: 1,
-                  }}
-                />
-              ))}
+              {throughput.map((v, i) => {
+                const isLast = i === throughput.length - 1;
+                return (
+                  <div
+                    key={i}
+                    title={`${throughput[i]} 个任务`}
+                    style={{
+                      flex: 1,
+                      height: `${Math.max(4, (v / throughputMax) * 100)}%`,
+                      background: isLast ? "var(--accent)" : v > 0 ? "var(--fg-soft)" : "var(--line)",
+                      borderRadius: 1,
+                    }}
+                  />
+                );
+              })}
             </div>
             <div
               className="mono"
               style={{ fontSize: 9.5, color: "var(--fg-dim)", display: "flex", justifyContent: "space-between", marginTop: 3 }}
             >
-              <span>06:00</span>
-              <span>14:00</span>
-              <span>20:00</span>
+              <span>{throughputLabels.start}</span>
+              <span>{throughputLabels.mid}</span>
+              <span>{throughputLabels.end}</span>
             </div>
           </div>
         </div>
@@ -216,7 +288,7 @@ export default function DashboardPage() {
           >
             {(
               [
-                ["all", "全部", data?.total ?? 0],
+                ["all", "全部", allCounts.total],
                 ["running", "处理中", allCounts.running],
                 ["done", "完成", allCounts.done],
                 ["fail", "异常", allCounts.fail],
@@ -346,6 +418,10 @@ export default function DashboardPage() {
                               <span style={{ width: `${Math.min(100, tokenPct * 100)}%` }} />
                             </div>
                           </>
+                        ) : t.tokens_used != null && t.tokens_used > 0 ? (
+                          <div className="mono num" style={{ fontSize: 11.5 }}>
+                            {fmtNum(t.tokens_used)}
+                          </div>
                         ) : (
                           <span className="mono" style={{ color: "var(--fg-dim)" }}>—</span>
                         )}

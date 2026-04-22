@@ -3,6 +3,17 @@ import { triggerRevocation } from "./session";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_URL || "/api";
 
+export class SessionRevokedError extends Error {
+  constructor() {
+    super("session_revoked");
+    this.name = "SessionRevokedError";
+  }
+}
+
+export function isSessionError(err: unknown): boolean {
+  return err instanceof SessionRevokedError;
+}
+
 async function doFetch(path: string, options: RequestInit): Promise<Response> {
   const token = getAccessToken();
   const headers: Record<string, string> = { ...(options.headers as Record<string, string>) };
@@ -20,7 +31,7 @@ async function fetchAPI(path: string, options: RequestInit = {}): Promise<Respon
 
   if (detail === "session_revoked") {
     triggerRevocation();
-    throw new Error("Session revoked");
+    throw new SessionRevokedError();
   }
 
   // invalid_token or unspecified 401 → try refresh once
@@ -33,7 +44,7 @@ async function fetchAPI(path: string, options: RequestInit = {}): Promise<Respon
 
   clearSession();
   triggerRevocation();
-  throw new Error("Unauthorized");
+  throw new SessionRevokedError();
 }
 
 export const api = {
@@ -48,6 +59,8 @@ export const api = {
     if (status) params.set("status_filter", status);
     return fetchAPI(`/tasks?${params}`);
   },
+  getThroughput: () => fetchAPI("/tasks/stats/throughput"),
+  getStatusCounts: () => fetchAPI("/tasks/stats/status-counts"),
   getTask: (id: string) => fetchAPI(`/tasks/${id}`),
   createTask: (file: File, modelPlanId: string) => {
     const form = new FormData();
@@ -61,10 +74,15 @@ export const api = {
     fetchAPI(`/tasks/${taskId}/chapters/${chapter}/versions`),
   adoptVersion: (taskId: string, chapter: number, version: number) =>
     fetchAPI(`/tasks/${taskId}/chapters/${chapter}/adopt?version=${version}`, { method: "POST" }),
-  regenerateChapter: (taskId: string, chapter: number, prompt: string) =>
+  regenerateChapter: (
+    taskId: string,
+    chapter: number,
+    prompt: string,
+    intensity: 10 | 30 | 50,
+  ) =>
     fetchAPI(`/tasks/${taskId}/chapters/${chapter}/regenerate`, {
       method: "POST",
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, intensity }),
     }),
   getModelPlans: () => fetchAPI("/admin/model-plans"),
   getUsers: () => fetchAPI("/admin/users"),
@@ -72,6 +90,10 @@ export const api = {
     fetchAPI("/admin/users", { method: "POST", body: JSON.stringify({ email, password, role }) }),
   createModelPlan: (data: Record<string, string>) =>
     fetchAPI("/admin/model-plans", { method: "POST", body: JSON.stringify(data) }),
+  updateModelPlan: (id: string, data: Record<string, string>) =>
+    fetchAPI(`/admin/model-plans/${id}`, { method: "PUT", body: JSON.stringify(data) }),
+  deleteModelPlan: (id: string) =>
+    fetchAPI(`/admin/model-plans/${id}`, { method: "DELETE" }),
   restartTask: (taskId: string) =>
     fetchAPI(`/admin/tasks/${taskId}/restart`, { method: "POST" }),
 };

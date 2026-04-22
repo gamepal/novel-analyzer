@@ -33,6 +33,31 @@ logger = logging.getLogger(__name__)
 
 MAX_VERSIONS_PER_CHAPTER = 10
 MAX_USER_PROMPT_LEN = 500
+ALLOWED_INTENSITIES = (10, 30, 50)
+
+_INTENSITY_INSTRUCTIONS = {
+    10: (
+        "【改写幅度 ≈ 10% · 轻度润色】\n"
+        "- 保留原章整体结构、场景顺序、关键动作序列与对白要点。\n"
+        "- 仅调整句式节奏、替换部分词汇、补强感官细节与环境描写。\n"
+        "- input_state / output_state、核心冲突、章尾钩子必须原样保留。\n"
+        "- 不得新增或删除情节事件，不得更换场景。"
+    ),
+    30: (
+        "【改写幅度 ≈ 30% · 中度改写】\n"
+        "- 保持 input_state、output_state、核心冲突与章尾钩子。\n"
+        "- 可以替换过场衔接、重写次要动作与对白表达、重新组织内心独白。\n"
+        "- 允许调整段落顺序但不得改变事件因果链。\n"
+        "- 关键戏剧单元（冲突高点、情绪推进）须足量展开，不得压平。"
+    ),
+    50: (
+        "【改写幅度 ≈ 50% · 深度改写】\n"
+        "- 在同一 Beat Sheet 与 output_state 约束下重新布局场景。\n"
+        "- 可以更换具体动作细节、对白内容、内心描写强度与视角距离。\n"
+        "- 章尾必须仍以 output_state 收束，且四要素（场景锚点 / 冲突 / 状态变化 / 钩子）齐备。\n"
+        "- 仍严禁虚构节点卡以外的情节、角色、设定。"
+    ),
+}
 
 
 class RegenerationError(Exception):
@@ -45,13 +70,16 @@ async def regenerate_chapter(
     chapter: int,
     user_prompt: str,
     operator_id: uuid.UUID,
+    intensity: int = 30,
 ) -> ChapterVersion:
     user_prompt = (user_prompt or "").strip()
-    if not user_prompt:
-        raise RegenerationError("用户提示词不能为空")
     if len(user_prompt) > MAX_USER_PROMPT_LEN:
         raise RegenerationError(
             f"用户提示词过长（{len(user_prompt)} 字），上限 {MAX_USER_PROMPT_LEN} 字"
+        )
+    if intensity not in ALLOWED_INTENSITIES:
+        raise RegenerationError(
+            f"改写幅度仅支持 {'/'.join(str(i) for i in ALLOWED_INTENSITIES)}"
         )
 
     # ---- version cap & current-active for audit log -----------------------
@@ -151,10 +179,18 @@ async def regenerate_chapter(
         story_framework=story_framework,
         tier=task.tier,
     )
+    intensity_block = _INTENSITY_INSTRUCTIONS[intensity]
+    user_block = (
+        "\n\n【用户附加要求 — 必须遵守，但不得违背系统红线（红线优先）】\n"
+        f"{user_prompt}"
+        if user_prompt
+        else ""
+    )
     augmented_prompt = (
         f"{base_prompt}\n\n"
-        "【用户附加要求 — 必须遵守，但不得违背系统红线（红线优先）】\n"
-        f"{user_prompt}"
+        f"{intensity_block}"
+        "\n\n注意：字数区间（1000–1200，目标 1100）为硬约束，不随改写幅度改变。"
+        f"{user_block}"
     )
 
     # ---- LLM call ---------------------------------------------------------
@@ -211,7 +247,7 @@ async def regenerate_chapter(
         operator_id=operator_id,
         from_version=from_version,
         to_version=next_version,
-        remark=user_prompt[:500],
+        remark=f"[intensity={intensity}%] {user_prompt}"[:500],
     ))
 
     await db.commit()

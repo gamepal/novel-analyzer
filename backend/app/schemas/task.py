@@ -18,6 +18,12 @@ class TaskResponse(BaseModel):
     e_group_done: int
     completed_at: datetime | None
     created_at: datetime
+    model_plan_id: uuid.UUID | None = None
+    tokens_used: int | None = None
+    tokens_cap: int | None = None
+    flagged_count: int | None = None
+    degraded_cards: int | None = None
+    consistency_flags: int | None = None
     model_config = {"from_attributes": True}
 
 

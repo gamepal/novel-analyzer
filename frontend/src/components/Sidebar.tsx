@@ -1,6 +1,8 @@
 "use client";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
+import { api } from "@/lib/api";
 
 interface Props {
   taskCount?: number;
@@ -8,11 +10,44 @@ interface Props {
   doneCount?: number;
 }
 
-export default function Sidebar({ taskCount = 0, runningCount = 0, doneCount = 0 }: Props) {
+interface StatusCounts {
+  total: number;
+  running: number;
+  done: number;
+  failed: number;
+}
+
+export default function Sidebar({ taskCount, runningCount, doneCount }: Props) {
   const pathname = usePathname();
+  const [fetched, setFetched] = useState<StatusCounts | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    async function load() {
+      try {
+        const res = await api.getStatusCounts();
+        if (!res.ok || cancelled) return;
+        const data: StatusCounts = await res.json();
+        if (!cancelled) setFetched(data);
+      } catch {
+        /* session modal handles auth errors */
+      }
+    }
+    load();
+    const interval = setInterval(load, 10_000);
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, []);
+
+  // 真实全量来自 /stats/status-counts；dashboard 传入的 props 仅作为即时覆盖（保留原行为）
+  const effectiveTotal = taskCount ?? fetched?.total ?? 0;
+  const effectiveRunning = runningCount ?? fetched?.running ?? 0;
+  const effectiveDone = doneCount ?? fetched?.done ?? 0;
 
   const items = [
-    { href: "/dashboard", icn: "■", label: "任务总览", count: taskCount },
+    { href: "/dashboard", icn: "■", label: "任务总览", count: effectiveTotal },
     { href: "/tasks/new", icn: "↑", label: "上传任务" },
   ];
 
@@ -60,9 +95,9 @@ export default function Sidebar({ taskCount = 0, runningCount = 0, doneCount = 0
       <div style={{ flex: 1 }} />
 
       <div className="side-stats">
-        <div className="row"><span>处理中</span><b>{runningCount}</b></div>
-        <div className="row"><span>完成</span><b>{doneCount}</b></div>
-        <div className="row"><span>总任务</span><b>{taskCount}</b></div>
+        <div className="row"><span>处理中</span><b>{effectiveRunning}</b></div>
+        <div className="row"><span>完成</span><b>{effectiveDone}</b></div>
+        <div className="row"><span>总任务</span><b>{effectiveTotal}</b></div>
       </div>
     </nav>
   );

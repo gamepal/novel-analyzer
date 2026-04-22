@@ -4,11 +4,13 @@ from __future__ import annotations
 import re
 from app.models.enums import Tier
 
-# Per-chapter length window (Chinese chars). Stage E now targets ~1100 chars
-# regardless of tier, with the LLM constrained to 1000–1200 in the prompt.
+# Per-chapter length window (Chinese chars).
+# Generation target remains ~1100 chars (Stage E prompt asks for 1000–1200),
+# but the audit window is widened to 900–1300 so small drift doesn't
+# trigger spurious flags.
 CHAPTER_TARGET_CHARS = 1100
-CHAPTER_MIN_CHARS = 1000
-CHAPTER_MAX_CHARS = 1200
+CHAPTER_MIN_CHARS = 900
+CHAPTER_MAX_CHARS = 1300
 
 CIRCUIT_BREAKER_LIMIT = 31
 

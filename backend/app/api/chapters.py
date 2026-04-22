@@ -191,7 +191,8 @@ async def rollback_version(
 
 
 class RegenerateRequest(BaseModel):
-    prompt: str
+    prompt: str = ""
+    intensity: int = 30
 
 
 @router.post(
@@ -214,6 +215,7 @@ async def regenerate(
             chapter=chapter,
             user_prompt=body.prompt,
             operator_id=current_user.id,
+            intensity=body.intensity,
         )
     except RegenerationError as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))

@@ -35,6 +35,8 @@ export default function AdminModelPlansPage() {
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
   const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
 
   async function loadPlans() {
     const res = await api.getModelPlans();
@@ -53,7 +55,31 @@ export default function AdminModelPlansPage() {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
 
-  async function handleCreate(e: FormEvent) {
+  function resetForm() {
+    setForm(EMPTY_FORM);
+    setEditingId(null);
+    setShowForm(false);
+    setError("");
+    setSuccess("");
+  }
+
+  function startEdit(plan: ModelPlan) {
+    setForm({
+      plan_name: plan.plan_name,
+      stage_b_primary: plan.stage_b_primary ?? "",
+      stage_b_fallback: plan.stage_b_fallback ?? "",
+      stage_cd_primary: plan.stage_cd_primary ?? "",
+      stage_cd_fallback: plan.stage_cd_fallback ?? "",
+      stage_e_primary: plan.stage_e_primary ?? "",
+      stage_e_fallback: plan.stage_e_fallback ?? "",
+    });
+    setEditingId(plan.id);
+    setShowForm(true);
+    setError("");
+    setSuccess("");
+  }
+
+  async function handleSubmit(e: FormEvent) {
     e.preventDefault();
     setError("");
     setSuccess("");
@@ -61,22 +87,45 @@ export default function AdminModelPlansPage() {
     try {
       const payload: Record<string, string> = {};
       for (const [k, v] of Object.entries(form)) {
-        if (v.trim()) payload[k] = v.trim();
+        payload[k] = v.trim();
       }
-      const res = await api.createModelPlan(payload);
+      const res = editingId
+        ? await api.updateModelPlan(editingId, payload)
+        : await api.createModelPlan(payload);
       if (res.ok) {
-        setSuccess("模型方案创建成功。");
-        setForm(EMPTY_FORM);
-        setShowForm(false);
+        setSuccess(editingId ? "模型方案已更新。" : "模型方案创建成功。");
+        resetForm();
         await loadPlans();
       } else {
         const data = await res.json().catch(() => ({}));
-        setError(data.detail || "创建模型方案失败。");
+        setError(data.detail || (editingId ? "更新模型方案失败。" : "创建模型方案失败。"));
       }
     } catch (err) {
       if (!isSessionError(err)) setError("网络错误，请重试。");
     } finally {
       setCreating(false);
+    }
+  }
+
+  async function handleDelete(plan: ModelPlan) {
+    if (!confirm(`确认删除模型方案「${plan.plan_name}」？此操作不可撤销。`)) return;
+    setDeletingId(plan.id);
+    setError("");
+    setSuccess("");
+    try {
+      const res = await api.deleteModelPlan(plan.id);
+      if (res.ok || res.status === 204) {
+        setSuccess(`已删除「${plan.plan_name}」`);
+        if (editingId === plan.id) resetForm();
+        await loadPlans();
+      } else {
+        const data = await res.json().catch(() => ({}));
+        setError(data.detail || "删除失败。");
+      }
+    } catch (err) {
+      if (!isSessionError(err)) setError("网络错误，请重试。");
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -107,7 +156,17 @@ export default function AdminModelPlansPage() {
             <h1 style={{ margin: "4px 0 0", fontSize: 22, fontWeight: 600 }}>模型方案</h1>
           </div>
           <div style={{ flex: 1 }} />
-          <button className="btn primary" onClick={() => setShowForm(!showForm)}>
+          <button
+            className="btn primary"
+            onClick={() => {
+              if (showForm) resetForm();
+              else {
+                setForm(EMPTY_FORM);
+                setEditingId(null);
+                setShowForm(true);
+              }
+            }}
+          >
             {showForm ? "取消" : "+ 新建方案"}
           </button>
         </div>
@@ -116,10 +175,10 @@ export default function AdminModelPlansPage() {
         {showForm && (
           <div className="card">
             <div className="card-h">
-              <span className="t">新建模型方案</span>
+              <span className="t">{editingId ? "编辑模型方案" : "新建模型方案"}</span>
             </div>
             <div className="card-b">
-              <form onSubmit={handleCreate} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
+              <form onSubmit={handleSubmit} style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12 }}>
                 {fields.map(({ key, label, required }) => (
                   <div key={key} style={{ display: "flex", flexDirection: "column", gap: 4 }}>
                     <label
@@ -154,11 +213,13 @@ export default function AdminModelPlansPage() {
                     </div>
                   )}
                   <div style={{ display: "flex", justifyContent: "flex-end", gap: 10 }}>
-                    <button type="button" className="btn" onClick={() => setShowForm(false)}>
+                    <button type="button" className="btn" onClick={resetForm}>
                       取消
                     </button>
                     <button type="submit" className="btn primary" disabled={creating}>
-                      {creating ? "创建中…" : "创建方案"}
+                      {creating
+                        ? (editingId ? "保存中…" : "创建中…")
+                        : (editingId ? "保存更改" : "创建方案")}
                     </button>
                   </div>
                 </div>
@@ -184,12 +245,13 @@ export default function AdminModelPlansPage() {
                   <th>C·D 主 / 兜底</th>
                   <th>E 主 / 兜底</th>
                   <th style={{ width: 100 }}>创建时间</th>
+                  <th style={{ width: 140, textAlign: "right" }}>操作</th>
                 </tr>
               </thead>
               <tbody>
                 {plans.length === 0 && (
                   <tr>
-                    <td colSpan={5} style={{ textAlign: "center", padding: 40, color: "var(--fg-mute)" }}>
+                    <td colSpan={6} style={{ textAlign: "center", padding: 40, color: "var(--fg-mute)" }}>
                       暂无模型方案
                     </td>
                   </tr>
@@ -217,6 +279,31 @@ export default function AdminModelPlansPage() {
                     </td>
                     <td className="mono tnum" style={{ fontSize: 10.5, color: "var(--fg-mute)" }}>
                       {new Date(plan.created_at).toLocaleDateString("zh-CN")}
+                    </td>
+                    <td style={{ textAlign: "right" }}>
+                      <div style={{ display: "inline-flex", gap: 6 }}>
+                        <button
+                          className="btn sm"
+                          onClick={() => startEdit(plan)}
+                          disabled={deletingId === plan.id}
+                          style={{ fontSize: 11, padding: "4px 10px" }}
+                        >
+                          编辑
+                        </button>
+                        <button
+                          className="btn sm"
+                          onClick={() => handleDelete(plan)}
+                          disabled={deletingId === plan.id}
+                          style={{
+                            fontSize: 11,
+                            padding: "4px 10px",
+                            color: "var(--danger)",
+                            borderColor: "color-mix(in oklch, var(--danger) 40%, var(--line))",
+                          }}
+                        >
+                          {deletingId === plan.id ? "删除中…" : "删除"}
+                        </button>
+                      </div>
                     </td>
                   </tr>
                 ))}
