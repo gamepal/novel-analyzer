@@ -6,12 +6,13 @@ Generates chapter versions 1-60 in two groups:
 
 Supports checkpoint resume via task.e_group_done.
 """
+import asyncio
 import json
 import logging
 import re
 import uuid
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import func, select
 
 from app.config import settings
 from app.db import async_session_factory
@@ -27,7 +28,14 @@ from app.models.node_card import NodeCard
 from app.models.task import Task
 from app.models.task_analysis import TaskAnalysis
 from app.models.token_log import TokenLog
-from app.services.validator import check_circuit_breaker, check_new_characters, check_word_count
+from app.services.validator import (
+    NON_BREAKER_FLAGS,
+    check_circuit_breaker,
+    check_new_characters,
+    check_word_count,
+    is_within_hard_word_count,
+)
+from app.worker.failure import mark_task_failed
 from app.worker.stages.stage_b import _get_api_key
 
 logger = logging.getLogger(__name__)
@@ -48,7 +56,7 @@ _CHAPTER_SYSTEM = (
     "3. 正文必须以output_state描述的状态收尾，不得提前或跳过。\n"
     "4. 禁止出现以下内容：流程说明、自我描述、「本章略过」「同上」、"
     "output_state/input_state等标记词。\n"
-    "5. 字数硬约束：本章正文长度必须在 1000–1200 字之间，目标 1100 字。"
+    "5. 字数硬约束：本章正文长度必须在 900–2000 字之间，目标 1100 字。"
     "通过细化叙述、心理与环境描写来达成长度，禁止灌水式重复或加入虚构情节。\n"
     "\n"
     "【每章四要素 — 缺一重写】\n"
@@ -77,8 +85,68 @@ _CHAPTER_SYSTEM = (
 
 # Stage E length constraint (Chinese chars, applies to both tiers)
 _TARGET_CHAPTER_CHARS = 1100
-_MIN_CHAPTER_CHARS = 1000
-_MAX_CHAPTER_CHARS = 1200
+_MIN_CHAPTER_CHARS = 900
+_MAX_CHAPTER_CHARS = 2000
+
+# Max additional regeneration attempts when the freshly produced chapter falls
+# outside the hard length window [_MIN_CHAPTER_CHARS, _MAX_CHAPTER_CHARS].
+# Total LLM calls per chapter ≤ 1 + _MAX_LENGTH_REGEN_ATTEMPTS.
+_MAX_LENGTH_REGEN_ATTEMPTS = 2
+
+
+async def generate_chapter_with_length_retry(
+    base_prompt: str,
+    call_llm,
+    max_regen_attempts: int = _MAX_LENGTH_REGEN_ATTEMPTS,
+) -> tuple[str, int, int]:
+    """Generate a chapter, regenerating up to ``max_regen_attempts`` extra times
+    when the cleaned word count falls outside the hard window
+    [``_MIN_CHAPTER_CHARS``, ``_MAX_CHAPTER_CHARS``].
+
+    ``call_llm(prompt, attempt) -> raw_text`` is an injected coroutine so the
+    function can be unit-tested without an LLM, DB or Redis. The first attempt
+    uses ``base_prompt``; subsequent attempts append a length-feedback suffix
+    derived from the previous attempt's actual word count.
+
+    Returns ``(content, word_count, attempts_used)`` for the final attempt
+    (whether it satisfied the window or not — caller decides flagging).
+    """
+    content = ""
+    word_count = 0
+    current_prompt = base_prompt
+    last_attempt = 0
+    for attempt in range(max_regen_attempts + 1):
+        last_attempt = attempt
+        raw = await call_llm(current_prompt, attempt)
+        content = _clean_chapter_content(raw)
+        word_count = len(content)
+        if is_within_hard_word_count(word_count):
+            break
+        if attempt < max_regen_attempts:
+            current_prompt = base_prompt + _build_length_feedback(word_count)
+    return content, word_count, last_attempt
+
+
+def _build_length_feedback(prev_word_count: int) -> str:
+    """Return an instruction suffix for the next LLM attempt, given the
+    previous attempt's actual word count."""
+    if prev_word_count < _MIN_CHAPTER_CHARS:
+        adjust = (
+            f"上一次仅生成 {prev_word_count} 字，未达到下限 {_MIN_CHAPTER_CHARS} 字。"
+            "请通过补充心理活动、环境感官描写、对话细节与动作分镜把篇幅扩展到范围内，"
+            "禁止新增情节、人物或灌水重复，结尾仍须落在 output_state。"
+        )
+    else:
+        adjust = (
+            f"上一次生成 {prev_word_count} 字，超过上限 {_MAX_CHAPTER_CHARS} 字。"
+            "请压缩冗余描写、合并相似动作，但必须保留全部关键戏剧单元与 output_state，"
+            "禁止删除情节或角色。"
+        )
+    return (
+        "\n\n【字数硬约束未满足，请重写本章】\n"
+        f"目标 {_TARGET_CHAPTER_CHARS} 字，硬约束 {_MIN_CHAPTER_CHARS}–{_MAX_CHAPTER_CHARS} 字。"
+        f"\n{adjust}"
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -142,8 +210,10 @@ def build_chapter_prompt(
         f"  起点(input_state): {beat['input_state']}",
         f"  终点(output_state): {beat['output_state']}",
         "",
-        f"主要人物: {char_info}",
-        "（请严格按照人物性别使用「他」或「她」）",
+        f"可用人物名单: {char_info}",
+        "（请严格按照人物性别使用「他」或「她」；除该名单之外，"
+        "不得引入新的具名人物 —— 路人/群众请用职业或关系代称，例如"
+        "「衙役」「邻家老妇」「随从甲」，不要赋予姓名。）",
         "",
     ]
 
@@ -180,49 +250,168 @@ async def _call_llm_e(
     run_no: int,
     retry_count: int,
     session,
+    fallback_model: str | None = None,
 ) -> str:
-    """Single LLM call with token logging for Stage E."""
-    api_key = _get_api_key(model_name)
-    adapter = create_adapter(model_name, api_key)
+    """LLM call with token logging for Stage E; promotes to fallback on failure."""
+    from app.llm.dispatcher import call_with_fallback
+
     estimated_input = len(user_prompt) // 4
-
-    async def _call():
-        return await adapter.generate(
-            system=_CHAPTER_SYSTEM,
-            user=user_prompt,
-            # 1100 Chinese chars ≈ 1800-2200 tokens; budget headroom for retries/wrap.
-            max_tokens=3072,
-        )
-
-    response = await retry_with_backoff(_call)
+    # 1100 Chinese chars ≈ 1800-2200 tokens; headroom for retries/wrap.
+    # Hard per-call timeout so a hung connection can't wedge Stage E for
+    # the rest of a 60-chapter run.
+    outcome = await call_with_fallback(
+        model_name,
+        fallback_model,
+        system=_CHAPTER_SYSTEM,
+        user=user_prompt,
+        max_tokens=3072,
+        timeout_sec=_LLM_CALL_TIMEOUT_SEC,
+    )
 
     log = TokenLog(
         task_id=task_id,
         run_no=run_no,
         stage=TokenLogStage.E,
-        model_name=model_name,
+        model_name=outcome.model_name,
         estimated_input_tokens=estimated_input,
-        estimated_output_tokens=response.output_tokens,
+        estimated_output_tokens=outcome.response.output_tokens,
         retry_count=retry_count,
-        is_fallback=False,
-        request_id=response.request_id,
+        is_fallback=outcome.used_fallback,
+        request_id=outcome.response.request_id,
         is_success=True,
     )
     session.add(log)
     await session.flush()
 
-    return response.content
+    return outcome.response.content
 
 
 # ---------------------------------------------------------------------------
 # Main stage handler
 # ---------------------------------------------------------------------------
 
+# Keep the lock short so an ungraceful shutdown (SIGKILL past docker's grace
+# period) doesn't leave the task wedged for an hour. The handler renews the
+# TTL after every chapter — see _renew_lock_tick.
+_LOCK_TTL_SEC = 600
+# How often to bump the lock's expiry (in chapters). 10 means we refresh at
+# most every 10 chapters, well inside the 600s TTL for typical runs.
+_LOCK_RENEW_EVERY_N_CHAPTERS = 10
+_LLM_CALL_TIMEOUT_SEC = 180  # per-chapter hard timeout; covers slow LLM calls
+
+
+def _extract_chinese_names(texts: list[str]) -> set[str]:
+    """Best-effort Chinese name extraction from planner-side text.
+
+    Uses jieba's nr POS tag when available (same detector as
+    ``check_new_characters``), falling back to an empty set if jieba isn't
+    installed. We only mine beat sheets / node cards — content the planner
+    already produced — so anything we find is implicitly endorsed by the
+    pipeline and safe to treat as a canonical character.
+    """
+    try:
+        import jieba.posseg as pseg  # type: ignore
+    except ImportError:
+        return set()
+    names: set[str] = set()
+    for t in texts:
+        if not t:
+            continue
+        for w in pseg.cut(t):
+            if w.flag == "nr" and 2 <= len(w.word) <= 4:
+                names.add(w.word)
+    return names
+
+
+def _count_chapter_name_occurrences(text: str) -> dict[str, int]:
+    """Return nr-tagged Chinese names in ``text`` with their counts.
+
+    Used by the Stage E loop to auto-promote recurring new characters: a
+    name that appears several times inside a single chapter is almost
+    always a real character the LLM chose to introduce, not an incidental
+    noun phrase, and should be added to the whitelist so sibling chapters
+    don't flag it.
+    """
+    try:
+        import jieba.posseg as pseg  # type: ignore
+    except ImportError:
+        return {}
+    counts: dict[str, int] = {}
+    for w in pseg.cut(text or ""):
+        if w.flag == "nr" and 2 <= len(w.word) <= 4:
+            counts[w.word] = counts.get(w.word, 0) + 1
+    return counts
+
+
+# Threshold for auto-promoting a recurring-but-new name to the whitelist.
+# Must appear at least this many times in a single chapter to qualify.
+_RECURRING_NAME_PROMOTE_THRESHOLD = 3
+
+
+async def _reconcile_new_character_flags(
+    tid: uuid.UUID,
+    whitelist: list,
+    blacklist: list,
+) -> int:
+    """Re-validate previously-flagged chapters against the current whitelist.
+
+    A chapter flagged ``new_character`` at write time often becomes clean
+    after auto-promote or startup whitelist extension has pulled the
+    offending names in. Re-running ``check_new_characters`` here strips the
+    flag (and flips the row to ``done`` when no other flags remain) so the
+    circuit-breaker count reflects current reality instead of history.
+
+    Returns the number of rows whose flag_reason changed.
+    """
+    updated = 0
+    async with async_session_factory() as session:
+        rows = await session.execute(
+            select(ChapterVersion).where(
+                ChapterVersion.task_id == tid,
+                ChapterVersion.is_active == True,  # noqa: E712
+                ChapterVersion.status == "flagged",
+            )
+        )
+        chapters = list(rows.scalars().all())
+        for cv in chapters:
+            flags = list(cv.flag_reason or [])
+            if "new_character" not in flags:
+                continue
+            still_flagged = check_new_characters(cv.content or "", whitelist, blacklist)
+            if still_flagged:
+                continue  # still unresolved — leave it.
+            flags = [f for f in flags if f != "new_character"]
+            cv.flag_reason = flags
+            if not flags:
+                cv.status = "done"
+            updated += 1
+        if updated:
+            await session.commit()
+    return updated
+
+
 async def handle_stage_e(task_id: str):
     """Entry point called by the worker consumer."""
     tid = uuid.UUID(task_id)
     redis = RedisClient(settings.redis_url)
     await redis.connect()
+
+    # Per-task mutex: an earlier failure can leave a duplicate stream
+    # message pending; without this, two workers can clobber each other on
+    # ChapterVersion inserts and trip the (task_id, chapter, version) unique
+    # constraint, which we then treat as a fatal failure and re-queue —
+    # producing the symptom "Stage E 特别容易停掉".
+    lock_token = uuid.uuid4().hex
+    lock_acquired = await redis.acquire_task_lock(
+        task_id, "E", lock_token, _LOCK_TTL_SEC
+    )
+    if not lock_acquired:
+        logger.warning(
+            "Stage E: task=%s already in progress on another worker, skipping",
+            task_id,
+        )
+        await redis.close()
+        return
 
     try:
         # 1. Set status PROCESSING_E
@@ -279,6 +468,63 @@ async def handle_stage_e(task_id: str):
             # ModelPlan
             model_plan: ModelPlan = await session.get(ModelPlan, task_obj.model_plan_id)
             model_name = model_plan.stage_e_primary
+            fallback_name = model_plan.stage_e_fallback
+
+            # Extend char_whitelist with any protagonists / supporting cast
+            # that Stage C missed but the beat sheets already reference. Using
+            # the pipeline's own planning output as ground truth avoids
+            # bogus "new_character" flags on names we've already endorsed.
+            existing_names: set[str] = set()
+            for entry in (gc_data["char_whitelist"] or []):
+                if isinstance(entry, dict):
+                    existing_names.add(entry.get("name", ""))
+                    for a in entry.get("aliases", []) or []:
+                        existing_names.add(a)
+                elif isinstance(entry, str):
+                    existing_names.add(entry)
+            existing_names.discard("")
+
+            planner_text_blob: list[str] = []
+            for b in beat_sheets_by_chapter.values():
+                planner_text_blob.extend(
+                    [b.title or "", b.goal or "", b.input_state or "", b.output_state or ""]
+                )
+            # Also mine node-card event_main — Stage B's output often names
+            # supporting characters that beat sheets summarise away.
+            for c in cards_by_id.values():
+                em = (c.content_json or {}).get("event_main", "")
+                if em:
+                    planner_text_blob.append(em)
+            harvested = _extract_chinese_names(planner_text_blob)
+            added = sorted(harvested - existing_names)
+            if added:
+                updated_whitelist = list(gc_data["char_whitelist"] or [])
+                for name in added:
+                    updated_whitelist.append({"name": name, "aliases": []})
+                gc.char_whitelist = updated_whitelist
+                await session.commit()
+                # Refresh the in-memory view used by downstream validators.
+                gc_data["char_whitelist"] = updated_whitelist
+                logger.info(
+                    "Stage E: extended char_whitelist with %d planner-derived "
+                    "names (%s), task=%s",
+                    len(added), ", ".join(added[:10]) + ("…" if len(added) > 10 else ""),
+                    task_id,
+                )
+
+        # Re-validate any chapters previously flagged `new_character` against
+        # the freshly expanded whitelist. This is what breaks the deadlock
+        # where `flagged_count >= 31` sticks forever and the breaker
+        # re-fires on every resume.
+        cleared = await _reconcile_new_character_flags(
+            tid, gc_data["char_whitelist"], gc_data["name_blacklist"]
+        )
+        if cleared:
+            logger.info(
+                "Stage E: reconciled %d previously-flagged chapters against "
+                "current whitelist, task=%s",
+                cleared, task_id,
+            )
 
         # 3. Process groups with checkpoint support
         for group_idx, (chap_start, chap_end) in enumerate(_GROUPS):
@@ -289,16 +535,21 @@ async def handle_stage_e(task_id: str):
                 )
                 continue
 
-            # Delete existing ChapterVersions for this group (idempotent)
+            # Which chapters in this group already have an active version?
+            # We used to blanket-delete the whole group here, but that made
+            # Stage E non-resumable at chapter granularity — a crash on
+            # chapter 28 would redo chapters 1..27 on retry, and race
+            # against any other worker still finishing the original run.
             async with async_session_factory() as session:
-                await session.execute(
-                    delete(ChapterVersion).where(
+                existing = await session.execute(
+                    select(ChapterVersion.chapter).where(
                         ChapterVersion.task_id == tid,
                         ChapterVersion.chapter >= chap_start,
                         ChapterVersion.chapter <= chap_end,
+                        ChapterVersion.is_active == True,  # noqa: E712
                     )
                 )
-                await session.commit()
+                already_done: set[int] = {int(row[0]) for row in existing.all()}
 
             # prev_output_state for chapter continuity within this group
             # For group 0, chapter 1 uses story_framework; others need prior output_state
@@ -312,6 +563,29 @@ async def handle_stage_e(task_id: str):
 
             # Generate chapters in this group
             for chapter_num in range(chap_start, chap_end + 1):
+                # Periodically extend the lock TTL so a long run doesn't
+                # lose its claim mid-way. Only renews if we still own it;
+                # noop otherwise.
+                if chapter_num % _LOCK_RENEW_EVERY_N_CHAPTERS == 0:
+                    try:
+                        await redis.renew_task_lock(
+                            task_id, "E", lock_token, _LOCK_TTL_SEC
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Stage E: lock renew failed task=%s chapter=%d",
+                            task_id, chapter_num, exc_info=True,
+                        )
+                if chapter_num in already_done:
+                    # Chain prev_output_state from the beat we trust.
+                    prior_beat = beat_sheets_by_chapter.get(chapter_num)
+                    if prior_beat:
+                        prev_output_state = prior_beat.output_state
+                    logger.info(
+                        "Stage E: chapter %d already saved, skipping, task=%s",
+                        chapter_num, task_id,
+                    )
+                    continue
                 beat = beat_sheets_by_chapter.get(chapter_num)
                 if beat is None:
                     logger.error(
@@ -360,21 +634,38 @@ async def handle_stage_e(task_id: str):
                 chapter_status = "flagged"
 
                 try:
-                    async with async_session_factory() as llm_session:
-                        raw = await _call_llm_e(
-                            model_name=model_name,
-                            user_prompt=prompt,
-                            task_id=tid,
-                            run_no=run_no,
-                            retry_count=0,
-                            session=llm_session,
+                    async def _call_llm(p: str, attempt: int) -> str:
+                        async with async_session_factory() as llm_session:
+                            raw = await _call_llm_e(
+                                model_name=model_name,
+                                user_prompt=p,
+                                task_id=tid,
+                                run_no=run_no,
+                                retry_count=attempt,
+                                session=llm_session,
+                                fallback_model=fallback_name,
+                            )
+                            await llm_session.commit()
+                        if attempt > 0:
+                            logger.info(
+                                "Stage E: chapter %d length-regen attempt %d, task=%s",
+                                chapter_num, attempt, task_id,
+                            )
+                        return raw
+
+                    content, word_count, _attempts = await generate_chapter_with_length_retry(
+                        base_prompt=prompt,
+                        call_llm=_call_llm,
+                    )
+                    if not is_within_hard_word_count(word_count):
+                        logger.warning(
+                            "Stage E: chapter %d length %d still outside hard "
+                            "window after %d retries, persisting flagged, task=%s",
+                            chapter_num, word_count,
+                            _MAX_LENGTH_REGEN_ATTEMPTS, task_id,
                         )
-                        await llm_session.commit()
 
-                    content = _clean_chapter_content(raw)
-                    word_count = len(content)
-
-                    # Validate
+                    # Validate (audit window 900–1300)
                     flags += check_word_count(word_count, tier)
                     flags += check_new_characters(
                         content,
@@ -414,16 +705,75 @@ async def handle_stage_e(task_id: str):
                     save_session.add(cv)
                     await save_session.commit()
 
-                # Circuit breaker: count flagged active chapters
+                # Auto-promote: any nr-tagged name that appears ≥N times in
+                # this freshly produced chapter is almost certainly a real
+                # recurring character. Add it to the whitelist so the same
+                # name doesn't trip `new_character` on the next chapter.
+                if content:
+                    known_set = set()
+                    for e in (gc_data["char_whitelist"] or []):
+                        if isinstance(e, dict):
+                            known_set.add(e.get("name", ""))
+                            for a in e.get("aliases", []) or []:
+                                known_set.add(a)
+                        elif isinstance(e, str):
+                            known_set.add(e)
+                    known_set.discard("")
+                    counts = _count_chapter_name_occurrences(content)
+                    promote = [
+                        n for n, c in counts.items()
+                        if c >= _RECURRING_NAME_PROMOTE_THRESHOLD
+                        and n not in known_set
+                    ]
+                    if promote:
+                        async with async_session_factory() as wl_session:
+                            gc_row = await wl_session.execute(
+                                select(GlobalConstant).where(
+                                    GlobalConstant.task_id == tid
+                                )
+                            )
+                            gc_live: GlobalConstant = gc_row.scalar_one()
+                            new_list = list(gc_live.char_whitelist or [])
+                            for name in promote:
+                                new_list.append({"name": name, "aliases": []})
+                            gc_live.char_whitelist = new_list
+                            await wl_session.commit()
+                            gc_data["char_whitelist"] = new_list
+                        logger.info(
+                            "Stage E: auto-promoted %d recurring names from "
+                            "chapter %d (%s), task=%s",
+                            len(promote), chapter_num, ", ".join(promote),
+                            task_id,
+                        )
+                        # Newly-promoted names may already exist in older
+                        # flagged chapters — re-validate so the breaker
+                        # reflects current reality, not history.
+                        cleared_now = await _reconcile_new_character_flags(
+                            tid, gc_data["char_whitelist"], gc_data["name_blacklist"]
+                        )
+                        if cleared_now:
+                            logger.info(
+                                "Stage E: reconciled %d chapters after promote, "
+                                "task=%s", cleared_now, task_id,
+                            )
+
+                # Circuit breaker: count flagged active chapters whose flags
+                # are NOT purely `new_character` — new-character findings are
+                # a discovery signal, not a quality failure, and the
+                # reconcile pass above already removed resolved ones.
                 async with async_session_factory() as cb_session:
-                    flagged_count_result = await cb_session.execute(
-                        select(func.count(ChapterVersion.id)).where(
+                    cb_rows = await cb_session.execute(
+                        select(ChapterVersion.flag_reason).where(
                             ChapterVersion.task_id == tid,
                             ChapterVersion.is_active == True,
                             ChapterVersion.status == "flagged",
                         )
                     )
-                    flagged_count = flagged_count_result.scalar_one()
+                    flagged_count = 0
+                    for (reasons,) in cb_rows.all():
+                        reasons_set = set(reasons or [])
+                        if reasons_set - NON_BREAKER_FLAGS:
+                            flagged_count += 1
 
                 if check_circuit_breaker(flagged_count):
                     logger.error(
@@ -432,7 +782,15 @@ async def handle_stage_e(task_id: str):
                     )
                     async with async_session_factory() as fail_session:
                         fail_task: Task = await fail_session.get(Task, tid)
-                        fail_task.status = TaskStatus.QUALITY_ERROR
+                        mark_task_failed(
+                            fail_task,
+                            "E",
+                            TaskStatus.QUALITY_ERROR,
+                            reason=(
+                                f"Stage E 质量熔断器触发：已标记章节数 {flagged_count} "
+                                "达到阈值（≥31），停止继续扩写以避免浪费 token。"
+                            ),
+                        )
                         await fail_session.commit()
                     return
 
@@ -465,4 +823,11 @@ async def handle_stage_e(task_id: str):
         logger.info("Stage E complete: task=%s, published stage F", task_id)
 
     finally:
+        try:
+            await redis.release_task_lock(task_id, "E", lock_token)
+        except Exception:
+            logger.warning(
+                "Stage E: failed to release task lock task=%s", task_id,
+                exc_info=True,
+            )
         await redis.close()

@@ -70,7 +70,7 @@ def preprocess_text(text: str) -> str:
     text = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", text)
 
     # 3. Remove zero-width characters (ZWJ, ZWNJ, ZWSP, BOM, soft hyphen, etc.)
-    text = re.sub(r"[\u200b-\u200f\u2028-\u202f\u2060\ufeff\u00ad]", "", text)
+    text = re.sub(r"[​-‏ - ⁠﻿­]", "", text)
 
     # 4. Normalize line endings: CRLF / CR → LF
     text = text.replace("\r\n", "\n").replace("\r", "\n")
@@ -96,18 +96,21 @@ def _normalize_punctuation(text: str) -> str:
 
     # Normalize quotes: various fancy quotes → standard Chinese quotes
     # Left/right double quotes → Chinese double quotes
-    text = text.replace("\u201c", "\u201c")  # " → "
-    text = text.replace("\u201d", "\u201d")  # " → "
-    text = text.replace("\u2018", "\u2018")  # ' → '
-    text = text.replace("\u2019", "\u2019")  # ' → '
+    text = text.replace("“", "“")  # " → "
+    text = text.replace("”", "”")  # " → "
+    text = text.replace("‘", "‘")  # ' → '
+    text = text.replace("’", "’")  # ' → '
 
     # Normalize dashes: em-dash variants → standard em-dash
-    text = re.sub(r"[\u2012\u2013\u2014\u2015]{2,}", "\u2014\u2014", text)  # —— (double em-dash)
+    text = re.sub(r"[‒–—―]{2,}", "——", text)  # —— (double em-dash)
 
-    # Normalize ellipsis: multiple dots → standard ellipsis
-    text = re.sub(r"\.{3,}", "\u2026", text)       # ... → …
-    text = re.sub(r"\u2026{2,}", "\u2026\u2026", text)  # Multiple … → ……
-    text = re.sub(r"。{3,}", "\u2026\u2026", text)  # 。。。 → ……
+    # Normalize ellipsis: each group of EXACTLY 3 dots → one Chinese ellipsis
+    # char (U+2026 …). Chinese convention writes a "full" ellipsis as 6 dots
+    # ("……" = two ellipsis chars), so the regex must match groups of exactly
+    # 3 — using \.{3,} (greedy) would collapse 6 dots into a single "…" and
+    # lose this distinction.
+    text = re.sub(r"\.{3}", "…", text)
+    text = re.sub(r"。{3,}", "……", text)  # 。。。 → ……
 
     # Normalize spaces: multiple spaces → single space (but keep indentation newlines)
     text = re.sub(r"[^\S\n]{2,}", " ", text)
@@ -121,6 +124,6 @@ def count_words(text: str) -> int:
     Chinese characters count as 1 word each.
     Consecutive ASCII letters/digits count as 1 word.
     """
-    chinese = len(re.findall(r"[\u4e00-\u9fff\u3400-\u4dbf]", text))
+    chinese = len(re.findall(r"[一-鿿㐀-䶿]", text))
     english = len(re.findall(r"[a-zA-Z0-9]+", text))
     return chinese + english

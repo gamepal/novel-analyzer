@@ -28,6 +28,7 @@ from app.models.node_card import NodeCard
 from app.models.task import Task
 from app.models.task_analysis import TaskAnalysis
 from app.models.token_log import TokenLog
+from app.worker.failure import mark_task_failed
 from app.worker.stages.stage_b import _get_api_key
 
 logger = logging.getLogger(__name__)
@@ -210,48 +211,62 @@ async def _call_llm_c(
     run_no: int,
     session: AsyncSession,
     max_tokens: int = 2048,
+    fallback_model: str | None = None,
 ) -> str:
-    """Single LLM call with token logging for Stage C."""
-    api_key = _get_api_key(model_name)
-    adapter = create_adapter(model_name, api_key)
+    """LLM call with token logging for Stage C; promotes to fallback on failure."""
+    from app.llm.dispatcher import call_with_fallback
+
     estimated_input = len(user_prompt) // 4
-
-    async def _call():
-        return await adapter.generate(
-            system=system_prompt,
-            user=user_prompt,
-            max_tokens=max_tokens,
-        )
-
-    response = await retry_with_backoff(_call)
+    outcome = await call_with_fallback(
+        model_name,
+        fallback_model,
+        system=system_prompt,
+        user=user_prompt,
+        max_tokens=max_tokens,
+    )
 
     log = TokenLog(
         task_id=task_id,
         run_no=run_no,
         stage=TokenLogStage.C,
-        model_name=model_name,
+        model_name=outcome.model_name,
         estimated_input_tokens=estimated_input,
-        estimated_output_tokens=response.output_tokens,
+        estimated_output_tokens=outcome.response.output_tokens,
         retry_count=0,
-        is_fallback=False,
-        request_id=response.request_id,
+        is_fallback=outcome.used_fallback,
+        request_id=outcome.response.request_id,
         is_success=True,
     )
     session.add(log)
     await session.flush()
 
-    return response.content
+    return outcome.response.content
 
 
 # ---------------------------------------------------------------------------
 # Main stage handler
 # ---------------------------------------------------------------------------
 
+_STAGE_C_LOCK_TTL_SEC = 900  # C does 2 big LLM calls; 15 min is plenty
+
+
 async def handle_stage_c(task_id: str):
     """Entry point called by the worker consumer."""
     tid = uuid.UUID(task_id)
     redis = RedisClient(settings.redis_url)
     await redis.connect()
+
+    lock_token = uuid.uuid4().hex
+    lock_acquired = await redis.acquire_task_lock(
+        task_id, "C", lock_token, _STAGE_C_LOCK_TTL_SEC
+    )
+    if not lock_acquired:
+        logger.warning(
+            "Stage C: task=%s already in progress on another worker, skipping",
+            task_id,
+        )
+        await redis.close()
+        return
 
     try:
         async with async_session_factory() as session:
@@ -290,7 +305,15 @@ async def handle_stage_c(task_id: str):
                     "Stage C FAILED: task=%s has no standard (normal) node cards", task_id
                 )
                 task_fail = await session.get(Task, tid)
-                task_fail.status = TaskStatus.FAILED
+                mark_task_failed(
+                    task_fail,
+                    "C",
+                    TaskStatus.FAILED,
+                    reason=(
+                        "Stage C 无法重建骨架：上游节点卡全部为 degraded，"
+                        "缺少至少一张 normal 质量的卡片。建议检查 Stage B 日志或更换模型方案。"
+                    ),
+                )
                 await session.commit()
                 return
 
@@ -302,6 +325,7 @@ async def handle_stage_c(task_id: str):
             task_obj = await session.get(Task, tid)
             model_plan: ModelPlan = await session.get(ModelPlan, task_obj.model_plan_id)
             model_name = model_plan.stage_cd_primary
+            fallback_name = model_plan.stage_cd_fallback
 
             # 7. Call LLM for global_constants
             logger.info("Stage C: calling LLM for global_constants, task=%s", task_id)
@@ -312,6 +336,7 @@ async def handle_stage_c(task_id: str):
                 task_id=tid,
                 run_no=task_obj.run_no,
                 session=session,
+                fallback_model=fallback_name,
             )
             gc_data = parse_global_constants(raw_gc)
 
@@ -325,6 +350,7 @@ async def handle_stage_c(task_id: str):
                 run_no=task_obj.run_no,
                 session=session,
                 max_tokens=8192,
+                fallback_model=fallback_name,
             )
             ta_data = parse_task_analysis(raw_ta)
 
@@ -358,4 +384,11 @@ async def handle_stage_c(task_id: str):
         logger.info("Stage C complete: task=%s, published stage D", task_id)
 
     finally:
+        try:
+            await redis.release_task_lock(task_id, "C", lock_token)
+        except Exception:
+            logger.warning(
+                "Stage C: failed to release task lock task=%s", task_id,
+                exc_info=True,
+            )
         await redis.close()

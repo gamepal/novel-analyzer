@@ -9,10 +9,12 @@ from app.models.enums import (
     TokenLogStage,
     UserRole,
 )
+from app.models.api_credential import ApiCredential
 from app.models.audit_log import AuditLog
 from app.models.beat_sheet import BeatSheet
 from app.models.chapter_version import ChapterVersion
 from app.models.global_constant import GlobalConstant
+from app.models.model_health import ModelHealth
 from app.models.model_plan import ModelPlan
 from app.models.node_card import NodeCard
 from app.models.slice_unit import SliceUnit
@@ -33,10 +35,12 @@ __all__ = [
     "TokenLogStage",
     "UserRole",
     # Models
+    "ApiCredential",
     "AuditLog",
     "BeatSheet",
     "ChapterVersion",
     "GlobalConstant",
+    "ModelHealth",
     "ModelPlan",
     "NodeCard",
     "SliceUnit",

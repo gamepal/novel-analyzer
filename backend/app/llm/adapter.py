@@ -20,6 +20,7 @@ _PROVIDER_MAP = {
     "claude": "anthropic",
     "moonshot": "moonshot",
     "gemini": "gemini",
+    "deepseek": "deepseek",
 }
 
 
@@ -44,4 +45,8 @@ def create_adapter(model_name: str, api_key: str) -> LLMAdapter:
         from app.llm.gemini import GeminiAdapter
 
         return GeminiAdapter(model_name=model_name, api_key=api_key)
+    elif provider == "deepseek":
+        from app.llm.deepseek import DeepSeekAdapter
+
+        return DeepSeekAdapter(model_name=model_name, api_key=api_key)
     raise ValueError(f"Unknown provider: {provider}")

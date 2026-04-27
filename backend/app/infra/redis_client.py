@@ -44,3 +44,45 @@ class RedisClient:
 
     async def publish_progress(self, task_id: str, data: str):
         await self.redis.publish(f"task:{task_id}:progress", data)
+
+    async def acquire_task_lock(
+        self, task_id: str, stage: str, token: str, ttl_sec: int
+    ) -> bool:
+        """SETNX-style mutex so only one worker runs ``stage`` for ``task_id``.
+
+        Returns True on acquire. ``token`` should uniquely identify the
+        caller (e.g. a uuid) — only the holder may release.
+        """
+        key = f"task_lock:{stage}:{task_id}"
+        # SET key token NX EX ttl — atomic and self-expiring.
+        ok = await self.redis.set(key, token, nx=True, ex=ttl_sec)
+        return bool(ok)
+
+    async def renew_task_lock(
+        self, task_id: str, stage: str, token: str, ttl_sec: int
+    ) -> bool:
+        """Extend the TTL only if we still hold the lock (token match)."""
+        key = f"task_lock:{stage}:{task_id}"
+        script = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('expire', KEYS[1], ARGV[2])
+else
+  return 0
+end
+"""
+        result = await self.redis.eval(script, 1, key, token, str(ttl_sec))
+        return bool(result)
+
+    async def release_task_lock(self, task_id: str, stage: str, token: str) -> bool:
+        """Release only if we still hold the lock (token match)."""
+        key = f"task_lock:{stage}:{task_id}"
+        # Lua-based compare-and-delete to avoid clobbering a re-acquired lock.
+        script = """
+if redis.call('get', KEYS[1]) == ARGV[1] then
+  return redis.call('del', KEYS[1])
+else
+  return 0
+end
+"""
+        result = await self.redis.eval(script, 1, key, token)
+        return bool(result)

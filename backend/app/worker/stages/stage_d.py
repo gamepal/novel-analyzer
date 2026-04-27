@@ -24,6 +24,7 @@ from app.models.task import Task
 from app.models.token_log import TokenLog
 from app.services.allocator import allocate_chapters
 from app.services.validator import check_consistency
+from app.worker.failure import mark_task_failed
 from app.worker.stages.stage_b import _get_api_key
 
 logger = logging.getLogger(__name__)
@@ -63,7 +64,14 @@ def parse_beat_sheet_response(raw: str) -> dict:
             "is_placeholder": False,
         }
     except (json.JSONDecodeError, AttributeError):
-        logger.warning("parse_beat_sheet_response: JSON decode failed, returning placeholder")
+        # Log a short prefix so operators can tell *why* it failed (empty,
+        # refused, markdown-wrapped, truncated, etc.) without leaking the full
+        # payload into logs.
+        sample = (raw or "")[:200].replace("\n", "\\n")
+        logger.warning(
+            "parse_beat_sheet_response: JSON decode failed, returning placeholder "
+            "(raw_len=%d, raw_head=%r)", len(raw or ""), sample,
+        )
         return {
             "title": "",
             "goal": "",
@@ -114,48 +122,69 @@ async def _call_llm_d(
     run_no: int,
     retry_count: int,
     session: AsyncSession,
+    fallback_model: str | None = None,
 ) -> str:
-    """Single LLM call with token logging for Stage D."""
-    api_key = _get_api_key(model_name)
-    adapter = create_adapter(model_name, api_key)
+    """LLM call with token logging for Stage D; promotes to fallback on failure."""
+    from app.llm.dispatcher import call_with_fallback
+
     estimated_input = len(user_prompt) // 4
-
-    async def _call():
-        return await adapter.generate(
-            system=_BEAT_SHEET_SYSTEM,
-            user=user_prompt,
-            max_tokens=512,
-        )
-
-    response = await retry_with_backoff(_call)
+    # 512 was too tight for reasoning/thinking-capable models (the thinking
+    # phase alone ate the whole budget and produced an empty final
+    # response). 4096 leaves plenty of headroom.
+    outcome = await call_with_fallback(
+        model_name,
+        fallback_model,
+        system=_BEAT_SHEET_SYSTEM,
+        user=user_prompt,
+        max_tokens=4096,
+    )
 
     log = TokenLog(
         task_id=task_id,
         run_no=run_no,
         stage=TokenLogStage.D,
-        model_name=model_name,
+        model_name=outcome.model_name,
         estimated_input_tokens=estimated_input,
-        estimated_output_tokens=response.output_tokens,
+        estimated_output_tokens=outcome.response.output_tokens,
         retry_count=retry_count,
-        is_fallback=False,
-        request_id=response.request_id,
+        is_fallback=outcome.used_fallback,
+        request_id=outcome.response.request_id,
         is_success=True,
     )
     session.add(log)
     await session.flush()
 
-    return response.content
+    return outcome.response.content
 
 
 # ---------------------------------------------------------------------------
 # Main stage handler
 # ---------------------------------------------------------------------------
 
+_LOCK_TTL_SEC = 1800  # 30 min — covers the whole 60-chapter beat-sheet run
+
+
 async def handle_stage_d(task_id: str):
     """Entry point called by the worker consumer."""
     tid = uuid.UUID(task_id)
     redis = RedisClient(settings.redis_url)
     await redis.connect()
+
+    # Per-task lock — prevents duplicate stream deliveries (from manual
+    # republish, stalled_sweeper, or unacked messages after a worker
+    # crash) from running Stage D in parallel with itself. Without this,
+    # the old `delete all beat_sheets` at entry wipes in-progress work.
+    lock_token = uuid.uuid4().hex
+    lock_acquired = await redis.acquire_task_lock(
+        task_id, "D", lock_token, _LOCK_TTL_SEC
+    )
+    if not lock_acquired:
+        logger.warning(
+            "Stage D: task=%s already in progress on another worker, skipping",
+            task_id,
+        )
+        await redis.close()
+        return
 
     try:
         async with async_session_factory() as session:
@@ -168,12 +197,15 @@ async def handle_stage_d(task_id: str):
             await session.commit()
             logger.info("Stage D started: task=%s", task_id)
 
+        # 2. Chapter-level idempotency: read what's already saved, only
+        # generate the gaps. We used to blanket-delete every beat_sheet
+        # on entry, which turned an accidental second delivery into a
+        # full restart. Now a resume keeps prior work.
         async with async_session_factory() as session:
-            # 2. Idempotent: delete old beat_sheets for this task
-            await session.execute(
-                delete(BeatSheet).where(BeatSheet.task_id == tid)
+            rows = await session.execute(
+                select(BeatSheet.chapter).where(BeatSheet.task_id == tid)
             )
-            await session.commit()
+            already_done_chapters: set[int] = {int(r[0]) for r in rows.all()}
 
         async with async_session_factory() as session:
             # 3. Load node cards, build card_dicts for allocator
@@ -204,6 +236,7 @@ async def handle_stage_d(task_id: str):
             task_obj = await session.get(Task, tid)
             model_plan: ModelPlan = await session.get(ModelPlan, task_obj.model_plan_id)
             model_name = model_plan.stage_cd_primary
+            fallback_name = model_plan.stage_cd_fallback
             run_no = task_obj.run_no
 
         # 6. Generate beat sheets for each of the 60 chapters
@@ -212,6 +245,28 @@ async def handle_stage_d(task_id: str):
         existing_titles: list[str] = []
 
         for chapter_num in range(1, _TOTAL_CHAPTERS + 1):
+            if chapter_num in already_done_chapters:
+                # Chain prev_output_state from the saved row so newly-
+                # generated tail chapters have the right continuity.
+                async with async_session_factory() as skip_session:
+                    prev_row = await skip_session.execute(
+                        select(BeatSheet).where(
+                            BeatSheet.task_id == tid,
+                            BeatSheet.chapter == chapter_num,
+                        )
+                    )
+                    prev_bs = prev_row.scalar_one_or_none()
+                    if prev_bs:
+                        prev_output_state = prev_bs.output_state or ""
+                        if prev_bs.title:
+                            existing_titles.append(prev_bs.title)
+                        if prev_bs.is_placeholder:
+                            placeholder_count += 1
+                logger.info(
+                    "Stage D: chapter %d already saved, skipping, task=%s",
+                    chapter_num, task_id,
+                )
+                continue
             chapter_info = allocation.get(chapter_num, {"source_node_card_ids": []})
             source_ids = chapter_info["source_node_card_ids"]
 
@@ -243,6 +298,7 @@ async def handle_stage_d(task_id: str):
                             run_no=run_no,
                             retry_count=attempt,
                             session=llm_session,
+                            fallback_model=fallback_name,
                         )
                         await llm_session.commit()
 
@@ -313,9 +369,14 @@ async def handle_stage_d(task_id: str):
                 "Stage D FAILED: task=%s has %d placeholder chapters (max %d)",
                 task_id, placeholder_count, _MAX_PLACEHOLDER_CHAPTERS,
             )
+            reason = (
+                f"Stage D 生成的 Beat Sheet 含 {placeholder_count} 个 placeholder 章节，"
+                f"超过上限 {_MAX_PLACEHOLDER_CHAPTERS}。通常表示 LLM 对章节素材理解不足，"
+                f"可调整模型方案或缩减切片后手动继续。"
+            )
             async with async_session_factory() as fail_session:
                 failed_task = await fail_session.get(Task, tid)
-                failed_task.status = TaskStatus.FAILED
+                mark_task_failed(failed_task, "D", TaskStatus.FAILED, reason=reason)
                 await fail_session.commit()
             return
 
@@ -327,4 +388,11 @@ async def handle_stage_d(task_id: str):
         )
 
     finally:
+        try:
+            await redis.release_task_lock(task_id, "D", lock_token)
+        except Exception:
+            logger.warning(
+                "Stage D: failed to release task lock task=%s", task_id,
+                exc_info=True,
+            )
         await redis.close()

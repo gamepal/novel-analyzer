@@ -7,16 +7,20 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, Form, HTTPException, Query, UploadFile, status
 from pydantic import BaseModel
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user, get_db
 from app.config import settings
 from app.infra.redis_client import RedisClient
+from app.models.audit_log import AuditLog
+from app.models.beat_sheet import BeatSheet
 from app.models.chapter_version import ChapterVersion
-from app.models.enums import NodeCardQuality, TaskStatus, Tier
+from app.models.enums import AuditActionType, NodeCardQuality, TaskStatus, Tier
+from app.models.model_plan import ModelPlan
 from app.models.node_card import NodeCard
 from app.models.task import Task
+from app.models.task_analysis import TaskAnalysis
 from app.models.token_log import TokenLog
 from app.models.user import User
 from app.schemas.task import TaskListResponse, TaskResponse
@@ -67,6 +71,49 @@ async def _enrich_task_responses(
         row[0]: int(row[1]) for row in flagged_rows.all()
     }
 
+    # output_word_count + chapters_completed: SUM(word_count) and COUNT(*)
+    # over active chapter_versions per task. One pass, two aggregates.
+    output_rows = await db.execute(
+        select(
+            ChapterVersion.task_id,
+            func.coalesce(func.sum(ChapterVersion.word_count), 0),
+            func.count(ChapterVersion.id),
+        )
+        .where(
+            ChapterVersion.task_id.in_(task_ids),
+            ChapterVersion.is_active == True,  # noqa: E712
+        )
+        .group_by(ChapterVersion.task_id)
+    )
+    output_by_task: dict[uuid.UUID, tuple[int, int]] = {
+        row[0]: (int(row[1]), int(row[2])) for row in output_rows.all()
+    }
+
+    # model_plan_name lookup so the UI doesn't need a second admin-only
+    # round-trip just to resolve a UUID.
+    plan_ids = {t.model_plan_id for t in tasks if t.model_plan_id is not None}
+    plan_name_by_id: dict[uuid.UUID, str] = {}
+    if plan_ids:
+        plan_rows = await db.execute(
+            select(ModelPlan.id, ModelPlan.plan_name).where(ModelPlan.id.in_(plan_ids))
+        )
+        plan_name_by_id = {row[0]: row[1] for row in plan_rows.all()}
+
+    # consistency_flags: count of beat sheets where Stage D's check_consistency
+    # decided the previous chapter's output_state and the current chapter's
+    # input_state share no Chinese-name overlap.
+    consistency_rows = await db.execute(
+        select(BeatSheet.task_id, func.count())
+        .where(
+            BeatSheet.task_id.in_(task_ids),
+            BeatSheet.consistency_flag == True,  # noqa: E712
+        )
+        .group_by(BeatSheet.task_id)
+    )
+    consistency_by_task: dict[uuid.UUID, int] = {
+        row[0]: int(row[1]) for row in consistency_rows.all()
+    }
+
     # degraded_cards: count of node_cards with quality=DEGRADED per task
     degraded_rows = await db.execute(
         select(NodeCard.task_id, func.count())
@@ -86,6 +133,11 @@ async def _enrich_task_responses(
         resp.tokens_used = tokens_by_task_run.get((t.id, t.run_no), 0)
         resp.flagged_count = flagged_by_task.get(t.id, 0)
         resp.degraded_cards = degraded_by_task.get(t.id, 0)
+        out_wc, ch_done = output_by_task.get(t.id, (0, 0))
+        resp.output_word_count = out_wc if out_wc > 0 else None
+        resp.chapters_completed = ch_done
+        resp.model_plan_name = plan_name_by_id.get(t.model_plan_id)
+        resp.consistency_flags = consistency_by_task.get(t.id, 0)
         # tokens_cap：当前 Task 模型无该字段；tokens_cap 留 None，UI 会只显示消耗数。
         responses.append(resp)
     return responses
@@ -337,3 +389,157 @@ async def get_task(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
     enriched = await _enrich_task_responses([task], db)
     return enriched[0]
+
+
+# Statuses where a retry should resume in place rather than restart from scratch.
+_RESUMABLE_STATUSES = {
+    TaskStatus.UPLOADED,
+    TaskStatus.PROCESSING_B,
+    TaskStatus.PROCESSING_C,
+    TaskStatus.PROCESSING_D,
+    TaskStatus.PROCESSING_E,
+    TaskStatus.PROCESSING_F,
+}
+_RESTART_FROM_BEGINNING_STATUSES = {
+    TaskStatus.FAILED,
+    TaskStatus.OVERLIMIT,
+    TaskStatus.QUALITY_ERROR,
+}
+# status → stage letter to re-publish on resume.
+_STATUS_TO_STAGE = {
+    TaskStatus.UPLOADED: "B",
+    TaskStatus.PROCESSING_B: "B",
+    TaskStatus.PROCESSING_C: "C",
+    TaskStatus.PROCESSING_D: "D",
+    TaskStatus.PROCESSING_E: "E",
+    TaskStatus.PROCESSING_F: "F",
+}
+
+
+def decide_retry_action(status: TaskStatus) -> tuple[str, str] | None:
+    """Pure routing helper for ``POST /tasks/{id}/retry``.
+
+    Returns ``(mode, stage_to_publish)`` where:
+      - ``mode`` is ``"restart"`` for failure statuses (caller wipes data and
+        bumps ``run_no``) or ``"resume"`` for in-pipeline statuses.
+      - ``stage_to_publish`` is the single-letter stage code to publish on the
+        Redis stream so the worker resumes work.
+
+    Returns ``None`` if the task is already complete and must not be retried.
+    """
+    if status in _RESTART_FROM_BEGINNING_STATUSES:
+        return "restart", "B"
+    if status in _RESUMABLE_STATUSES:
+        return "resume", _STATUS_TO_STAGE[status]
+    return None
+
+
+class RetryTaskResponse(BaseModel):
+    task_id: uuid.UUID
+    run_no: int
+    status: TaskStatus
+    mode: str  # "restart" | "resume"
+    published_stage: str
+
+
+@router.post("/{task_id}/retry", response_model=RetryTaskResponse)
+async def retry_task(
+    task_id: uuid.UUID,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> RetryTaskResponse:
+    """Owner-side retry / resume.
+
+    - Failed tasks (FAILED / OVERLIMIT / QUALITY_ERROR) → full restart from
+      stage B: increment ``run_no``, wipe generated artefacts, audit log.
+    - Stuck-in-pipeline tasks (UPLOADED / PROCESSING_*) → resume in place by
+      republishing the current stage to Redis. No data is deleted; ``run_no``
+      is preserved. Stage workers are idempotent within a stage (Stage E uses
+      ``e_group_done`` as a checkpoint).
+    - Completed tasks (DONE / DONE_DEGRADED) → 400.
+    """
+    result = await db.execute(
+        select(Task).where(Task.id == task_id, Task.user_id == current_user.id)
+    )
+    task = result.scalar_one_or_none()
+    if task is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
+
+    # task.status is declared as TaskStatus but the column is String(30), so
+    # SQLAlchemy returns a plain str. Coerce so `.value` and friends are safe.
+    original_status = (
+        task.status if isinstance(task.status, TaskStatus) else TaskStatus(task.status)
+    )
+    decision = decide_retry_action(original_status)
+    if decision is None:
+        # DONE / DONE_DEGRADED — already complete, nothing to retry.
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Task already complete (status={original_status.value}); cannot retry.",
+        )
+    mode, publish_stage = decision
+
+    # Any manual retry resets the auto-retry bookkeeping — the user has
+    # taken ownership of the failure, so the sweeper must not double-up.
+    task.auto_retry_count = 0
+    task.next_auto_retry_at = None
+    task.failed_at_stage = None
+    task.failure_reason = None
+
+    if mode == "restart":
+        task.run_no += 1
+        task.status = TaskStatus.UPLOADED
+        task.completed_at = None
+        task.e_group_done = 0
+
+        await db.execute(delete(ChapterVersion).where(ChapterVersion.task_id == task_id))
+        await db.execute(delete(BeatSheet).where(BeatSheet.task_id == task_id))
+        await db.execute(delete(TaskAnalysis).where(TaskAnalysis.task_id == task_id))
+        await db.execute(delete(NodeCard).where(NodeCard.task_id == task_id))
+
+        db.add(
+            AuditLog(
+                task_id=task_id,
+                chapter=None,
+                action_type=AuditActionType.MANUAL_RESTART,
+                operator_id=current_user.id,
+                from_version=None,
+                to_version=None,
+                remark=(
+                    f"Owner restart from {original_status.value}, "
+                    f"new run_no={task.run_no}"
+                ),
+            )
+        )
+    else:  # resume
+        db.add(
+            AuditLog(
+                task_id=task_id,
+                chapter=None,
+                action_type=AuditActionType.MANUAL_RESTART,
+                operator_id=current_user.id,
+                from_version=None,
+                to_version=None,
+                remark=(
+                    f"Owner resume at stage {publish_stage} "
+                    f"(status={original_status.value}, run_no={task.run_no})"
+                ),
+            )
+        )
+
+    await db.commit()
+
+    redis_client = RedisClient(settings.redis_url)
+    await redis_client.connect()
+    try:
+        await redis_client.publish_stage(settings.stream_name, str(task_id), publish_stage)
+    finally:
+        await redis_client.close()
+
+    return RetryTaskResponse(
+        task_id=task_id,
+        run_no=task.run_no,
+        status=task.status,
+        mode=mode,
+        published_stage=publish_stage,
+    )

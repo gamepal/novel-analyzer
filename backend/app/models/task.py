@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Optional
 
-from sqlalchemy import ForeignKey, Integer, String
+from sqlalchemy import ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -29,6 +29,18 @@ class Task(Base):
         String(30), nullable=False, default=TaskStatus.UPLOADED
     )
     e_group_done: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    # Populated by workers on terminal failure; used by the auto-retry sweeper
+    # to decide which stage to resume from without wiping generated data.
+    failed_at_stage: Mapped[Optional[str]] = mapped_column(
+        String(1), nullable=True
+    )
+    auto_retry_count: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=0
+    )
+    next_auto_retry_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
+    # Short human-readable reason for the most recent terminal failure.
+    # Populated by mark_task_failed; cleared on manual retry / success.
+    failure_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     completed_at: Mapped[Optional[datetime]] = mapped_column(nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         nullable=False, default=datetime.utcnow

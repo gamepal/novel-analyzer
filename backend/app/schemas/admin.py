@@ -40,3 +40,24 @@ class ModelPlanResponse(BaseModel):
     is_active: bool
     created_at: datetime
     model_config = {"from_attributes": True}
+
+
+class ModelHealthResponse(BaseModel):
+    model_name: str
+    checked_at: datetime
+    is_ok: bool
+    error_message: str | None
+    latency_ms: int | None
+    model_config = {"from_attributes": True}
+
+
+class ApiKeyResponse(BaseModel):
+    provider: str  # 'anthropic' | 'gemini' | 'moonshot'
+    has_override: bool  # True iff api_credentials has a row
+    masked_key: str  # never the raw key, even for admins
+    effective_source: str  # 'db' | 'env' | 'none'
+    updated_at: datetime | None
+
+
+class ApiKeyUpdateRequest(BaseModel):
+    api_key: str

@@ -4,13 +4,17 @@ from __future__ import annotations
 import re
 from app.models.enums import Tier
 
-# Per-chapter length window (Chinese chars).
-# Generation target remains ~1100 chars (Stage E prompt asks for 1000–1200),
-# but the audit window is widened to 900–1300 so small drift doesn't
-# trigger spurious flags.
+# Per-chapter length policy (Chinese chars).
+# Single window 900–2000 (target 1100): Stage E uses it for both the
+# regeneration gate and the post-persistence flagging check. Widened from
+# the old 1000–1200 / 900–1300 split so reasonable outputs aren't flagged
+# and Stage E doesn't waste tokens regenerating chapters that are already
+# narratively complete.
 CHAPTER_TARGET_CHARS = 1100
+CHAPTER_HARD_MIN_CHARS = 900
+CHAPTER_HARD_MAX_CHARS = 2000
 CHAPTER_MIN_CHARS = 900
-CHAPTER_MAX_CHARS = 1300
+CHAPTER_MAX_CHARS = 2000
 
 CIRCUIT_BREAKER_LIMIT = 31
 
@@ -26,13 +30,38 @@ def check_word_count(word_count: int, tier: Tier) -> list[str]:  # noqa: ARG001
     return []
 
 
+def is_within_hard_word_count(word_count: int) -> bool:
+    """True iff word_count is inside the hard generation window [900, 2000]."""
+    return CHAPTER_HARD_MIN_CHARS <= word_count <= CHAPTER_HARD_MAX_CHARS
+
+
 _NEW_CHAR_THRESHOLD = 8  # Only flag if >= 8 truly unknown names found per chapter
 
-# Common suffixes that jieba tags as nr but aren't real character names
+# Common suffixes that jieba tags as nr but aren't real character names.
+# Kept permissive — real Chinese names very rarely end in these morphemes.
 _FALSE_POSITIVE_SUFFIXES = re.compile(
     r"(小姐|夫人|先生|大人|老师|姑娘|公子|少爷|大哥|大姐|师父|师兄|师姐|师弟|师妹"
-    r"|前辈|晚辈|陛下|殿下|将军|丫鬟|丫头|姐姐|哥哥|妹妹|弟弟|爷爷|奶奶|父亲|母亲)$"
+    r"|前辈|晚辈|陛下|殿下|将军|丫鬟|丫头|姐姐|哥哥|妹妹|弟弟|爷爷|奶奶|父亲|母亲"
+    r"|岳父|岳母|相公|娘子|王爷|王妃|王后|皇后|皇帝|皇上|太后|太子|太妃|太祖"
+    r"|母妃|父皇|母后|主公|主上|主母|主公)$"
 )
+
+# Place / building / organisation suffixes — anything ending in these is
+# structural rather than a character name.
+_PLACE_SUFFIXES = re.compile(
+    r"(府|宅|院|堂|殿|楼|阁|阵|庄|村|镇|城|关|国|朝|州|县|市|坊|阁|台|都|宫|寺|庙|观|门)$"
+)
+
+# Leading tokens that jieba sometimes glues onto a real name producing things
+# like "那林枫" (demonstrative + name) or "和林枫" (conjunction + name). Strip
+# these one-char prefixes before deciding if the residual is actually new.
+_STICKY_PREFIXES = set("那这此其某和与及跟向在对给为让被把")
+
+# Bare nouns/verbs that jieba occasionally mis-tags as nr. Extend conservatively.
+_NON_NAME_BLACKLIST = {
+    "明白", "清楚", "知道", "看见", "听见", "发现", "觉得",
+    "所以", "然后", "因此", "但是", "可是", "不过",
+}
 
 
 def check_new_characters(
@@ -42,7 +71,8 @@ def check_new_characters(
 ) -> list[str]:
     """Check for unknown character names using jieba (fallback: 2-4 char sliding window).
 
-    Only flags if >= 3 truly unknown names are found, to reduce false positives.
+    Only flags if >= ``_NEW_CHAR_THRESHOLD`` truly unknown names are found,
+    to reduce false positives from incidental noun phrases.
     """
     known_names: set[str] = set()
     for entry in (char_whitelist or []):
@@ -68,14 +98,23 @@ def check_new_characters(
                 if re.match(r"^[\u4e00-\u9fff]+$", seg):
                     candidate_names.add(seg)
 
-    unknown = candidate_names - known_names - blacklist_set
+    unknown = candidate_names - known_names - blacklist_set - _NON_NAME_BLACKLIST
 
     # Filter out false positives
     filtered: set[str] = set()
     for name in unknown:
-        # Skip common title/relationship suffixes
+        # Skip common title/relationship suffixes (王爷, 岳父, 太祖 …)
         if _FALSE_POSITIVE_SUFFIXES.search(name):
             continue
+        # Skip anything ending in a place/building suffix (王府, 李府, 国子监 …)
+        if _PLACE_SUFFIXES.search(name):
+            continue
+        # Strip demonstrative / conjunction prefix that jieba sometimes glues on
+        # ("那林枫" → "林枫"). If the residual is already known, skip.
+        if len(name) >= 3 and name[0] in _STICKY_PREFIXES:
+            stripped = name[1:]
+            if stripped in known_names or stripped in blacklist_set:
+                continue
         # Skip if it's a substring of a known name (e.g. "张" from "张三")
         if any(name in kn for kn in known_names):
             continue
@@ -103,3 +142,10 @@ def check_consistency(prev_output_state: str, curr_input_state: str) -> bool:
 
 def check_circuit_breaker(flagged_count: int) -> bool:
     return flagged_count >= CIRCUIT_BREAKER_LIMIT
+
+
+# Flags that do NOT indicate a terminal quality failure and should not be
+# counted toward the circuit breaker. `new_character` is a discovery signal —
+# Stage E's auto-promote pathway merges recurring names into the whitelist
+# and re-validates flagged chapters, so these are self-healing.
+NON_BREAKER_FLAGS: frozenset[str] = frozenset({"new_character"})

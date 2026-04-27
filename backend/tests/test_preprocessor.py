@@ -70,9 +70,8 @@ def test_count_words_chinese():
 
 
 def test_count_words_mixed():
-    assert count_words("Hello你好World世界123") == 8  # 2 chinese + 3 english tokens... wait
-    # "Hello" = 1, "你" = 1, "好" = 1, "World" = 1, "世" = 1, "界" = 1, "123" = 1
-    # Actually: chinese chars = 4 (你好世界), english tokens = 3 (Hello, World, 123)
+    # chinese chars = 4 (你, 好, 世, 界 — each counts as 1)
+    # english tokens = 3 (Hello, World, 123 — each contiguous run counts as 1)
     assert count_words("Hello你好World世界123") == 7
 
 

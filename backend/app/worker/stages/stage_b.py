@@ -26,6 +26,7 @@ from app.models.slice_unit import SliceUnit
 from app.models.task import Task
 from app.models.token_log import TokenLog
 from app.services.slicer import slice_text
+from app.worker.failure import mark_task_failed
 
 logger = logging.getLogger(__name__)
 
@@ -37,14 +38,49 @@ _NODE_CARD_FIELDS = ("event_main", "char_changes", "stage_end", "char_list")
 # API-key helper
 # ---------------------------------------------------------------------------
 
-def _get_api_key(model_name: str) -> str:
+PROVIDERS = ("anthropic", "gemini", "moonshot", "deepseek")
+
+
+def _provider_for_model(model_name: str) -> str:
     if model_name.startswith("claude"):
-        return settings.anthropic_api_key
-    elif model_name.startswith("moonshot"):
-        return settings.moonshot_api_key
-    elif model_name.startswith("gemini"):
-        return settings.gemini_api_key
+        return "anthropic"
+    if model_name.startswith("gemini"):
+        return "gemini"
+    if model_name.startswith("moonshot"):
+        return "moonshot"
+    if model_name.startswith("deepseek"):
+        return "deepseek"
     raise ValueError(f"No API key for model: {model_name}")
+
+
+def _env_api_key(provider: str) -> str:
+    if provider == "anthropic":
+        return settings.anthropic_api_key
+    if provider == "gemini":
+        return settings.gemini_api_key
+    if provider == "moonshot":
+        return settings.moonshot_api_key
+    if provider == "deepseek":
+        return settings.deepseek_api_key
+    raise ValueError(f"Unknown provider: {provider}")
+
+
+async def _get_api_key(model_name: str) -> str:
+    """Resolve the runtime API key for a model.
+
+    Admin-managed override from ``api_credentials`` wins; otherwise falls
+    back to the env-var value baked in at startup via ``settings``.
+    """
+    provider = _provider_for_model(model_name)
+    # Lazy import avoids a circular import through app.models.__init__.
+    from app.db import async_session_factory
+    from app.models.api_credential import ApiCredential
+
+    async with async_session_factory() as session:
+        row = await session.get(ApiCredential, provider)
+        if row is not None and row.api_key:
+            return row.api_key
+    return _env_api_key(provider)
 
 
 # ---------------------------------------------------------------------------
@@ -150,7 +186,7 @@ async def _call_llm(
 
     Returns the raw response text.
     """
-    api_key = _get_api_key(model_name)
+    api_key = await _get_api_key(model_name)
     adapter = create_adapter(model_name, api_key)
 
     system_prompt = "你是专业的小说分析助手，请按照用户要求输出JSON。"
@@ -160,7 +196,9 @@ async def _call_llm(
         return await adapter.generate(
             system=system_prompt,
             user=prompt,
-            max_tokens=1024,
+            # Bumped from 1024 to leave headroom for thinking-capable models
+            # (Gemini 2.5 Pro/Flash) whose reasoning phase shares this budget.
+            max_tokens=2048,
         )
 
     response = await retry_with_backoff(_call)
@@ -249,11 +287,28 @@ async def _generate_node_card(
 # Main stage handler
 # ---------------------------------------------------------------------------
 
+_STAGE_B_LOCK_TTL_SEC = 1800  # 30 min covers slice summarization + card materialization
+
+
 async def handle_stage_b(task_id: str):
     """Entry point called by the worker consumer."""
     tid = uuid.UUID(task_id)
     redis = RedisClient(settings.redis_url)
     await redis.connect()
+
+    # Per-task lock blocks duplicate deliveries from clobbering each other
+    # (see stage_e / stage_d for the same pattern).
+    lock_token = uuid.uuid4().hex
+    lock_acquired = await redis.acquire_task_lock(
+        task_id, "B", lock_token, _STAGE_B_LOCK_TTL_SEC
+    )
+    if not lock_acquired:
+        logger.warning(
+            "Stage B: task=%s already in progress on another worker, skipping",
+            task_id,
+        )
+        await redis.close()
+        return
 
     try:
         async with async_session_factory() as session:
@@ -387,9 +442,13 @@ async def handle_stage_b(task_id: str):
                     "Stage B S-03 gate FAILED: task=%s expected %d cards, found %d",
                     task_id, total, card_count,
                 )
+                reason = (
+                    f"Stage B S-03 门禁未通过：期望 {total} 张节点卡，实际生成 "
+                    f"{card_count} 张。可能是 LLM 返回格式异常或多数切片失败。"
+                )
                 async with async_session_factory() as fail_session:
                     failed_task = await fail_session.get(Task, tid)
-                    failed_task.status = TaskStatus.FAILED
+                    mark_task_failed(failed_task, "B", TaskStatus.FAILED, reason=reason)
                     await fail_session.commit()
                 return
 
@@ -398,4 +457,11 @@ async def handle_stage_b(task_id: str):
             logger.info("Stage B complete: task=%s, published stage C", task_id)
 
     finally:
+        try:
+            await redis.release_task_lock(task_id, "B", lock_token)
+        except Exception:
+            logger.warning(
+                "Stage B: failed to release task lock task=%s", task_id,
+                exc_info=True,
+            )
         await redis.close()

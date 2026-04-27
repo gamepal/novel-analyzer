@@ -69,6 +69,11 @@ export const api = {
     return fetchAPI("/tasks", { method: "POST", body: form });
   },
   downloadTask: (id: string) => fetchAPI(`/tasks/${id}/download`),
+  bulkDownloadTasks: (ids: string[]) =>
+    fetchAPI(`/tasks/bulk-download`, {
+      method: "POST",
+      body: JSON.stringify({ task_ids: ids }),
+    }),
   getChapters: (taskId: string) => fetchAPI(`/tasks/${taskId}/chapters`),
   getVersions: (taskId: string, chapter: number) =>
     fetchAPI(`/tasks/${taskId}/chapters/${chapter}/versions`),
@@ -96,4 +101,19 @@ export const api = {
     fetchAPI(`/admin/model-plans/${id}`, { method: "DELETE" }),
   restartTask: (taskId: string) =>
     fetchAPI(`/admin/tasks/${taskId}/restart`, { method: "POST" }),
+  retryTask: (taskId: string) =>
+    fetchAPI(`/tasks/${taskId}/retry`, { method: "POST" }),
+  deleteTask: (taskId: string) =>
+    fetchAPI(`/admin/tasks/${taskId}`, { method: "DELETE" }),
+  getModelHealth: () => fetchAPI("/admin/model-health"),
+  triggerModelHealthCheck: () =>
+    fetchAPI("/admin/model-health/check", { method: "POST" }),
+  getApiKeys: () => fetchAPI("/admin/api-keys"),
+  updateApiKey: (provider: string, apiKey: string) =>
+    fetchAPI(`/admin/api-keys/${provider}`, {
+      method: "PUT",
+      body: JSON.stringify({ api_key: apiKey }),
+    }),
+  deleteApiKey: (provider: string) =>
+    fetchAPI(`/admin/api-keys/${provider}`, { method: "DELETE" }),
 };

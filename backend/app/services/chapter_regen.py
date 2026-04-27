@@ -189,12 +189,12 @@ async def regenerate_chapter(
     augmented_prompt = (
         f"{base_prompt}\n\n"
         f"{intensity_block}"
-        "\n\n注意：字数区间（1000–1200，目标 1100）为硬约束，不随改写幅度改变。"
+        "\n\n注意：字数区间（900–2000，目标 1100）为硬约束，不随改写幅度改变。"
         f"{user_block}"
     )
 
     # ---- LLM call ---------------------------------------------------------
-    api_key = _get_api_key(model_name)
+    api_key = await _get_api_key(model_name)
     adapter = create_adapter(model_name, api_key)
 
     async def _call():

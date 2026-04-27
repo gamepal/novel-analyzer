@@ -41,6 +41,11 @@ services:
     build: ./backend
     command: python -m app.worker.consumer
     env_file: .env
+    # Stage E's graceful shutdown releases Redis task locks so next run
+    # isn't blocked by an orphan. Docker's default 10s is too short when a
+    # chapter LLM call is mid-flight; 60s gives us room without stalling
+    # compose-level operations.
+    stop_grace_period: 60s
     depends_on:
       postgres:
         condition: service_healthy

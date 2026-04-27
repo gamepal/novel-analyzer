@@ -10,7 +10,9 @@ from datetime import datetime
 
 from sqlalchemy import select
 
+from app.config import settings
 from app.db import async_session_factory
+from app.infra.redis_client import RedisClient
 from app.models.beat_sheet import BeatSheet
 from app.models.chapter_version import ChapterVersion
 from app.models.enums import TaskStatus
@@ -18,6 +20,8 @@ from app.models.node_card import NodeCard
 from app.models.task import Task
 
 logger = logging.getLogger(__name__)
+
+_STAGE_F_LOCK_TTL_SEC = 300  # F is no-LLM assembly; 5 min is plenty
 
 _TOTAL_CHAPTERS = 60
 
@@ -67,7 +71,35 @@ def determine_terminal_status(
 async def handle_stage_f(task_id: str):
     """Entry point called by the worker consumer."""
     tid = uuid.UUID(task_id)
+    redis = RedisClient(settings.redis_url)
+    await redis.connect()
 
+    lock_token = uuid.uuid4().hex
+    lock_acquired = await redis.acquire_task_lock(
+        task_id, "F", lock_token, _STAGE_F_LOCK_TTL_SEC
+    )
+    if not lock_acquired:
+        logger.warning(
+            "Stage F: task=%s already in progress on another worker, skipping",
+            task_id,
+        )
+        await redis.close()
+        return
+
+    try:
+        await _run_stage_f(task_id, tid)
+    finally:
+        try:
+            await redis.release_task_lock(task_id, "F", lock_token)
+        except Exception:
+            logger.warning(
+                "Stage F: failed to release task lock task=%s", task_id,
+                exc_info=True,
+            )
+        await redis.close()
+
+
+async def _run_stage_f(task_id: str, tid: uuid.UUID) -> None:
     # 1. Set status PROCESSING_F
     async with async_session_factory() as session:
         task: Task = await session.get(Task, tid)

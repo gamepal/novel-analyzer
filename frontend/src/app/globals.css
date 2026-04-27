@@ -216,8 +216,17 @@ input, textarea, select { font: inherit; color: inherit; }
 .btn.ghost { border-color: transparent; background: transparent; }
 .btn.ghost:hover { background: var(--bg-hover); }
 .btn.sm { padding: 3px 7px; font-size: 11px; }
-.btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.btn:disabled:hover { background: var(--bg-elev); }
+.btn:disabled,
+.btn[disabled] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  color: var(--fg-mute);
+  background: var(--bg-elev);
+  border-color: var(--line);
+  pointer-events: none;
+}
+.btn:disabled:hover,
+.btn[disabled]:hover { background: var(--bg-elev); }
 
 /* ——— pills ——— */
 .pill {

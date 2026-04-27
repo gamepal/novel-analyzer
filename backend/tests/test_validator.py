@@ -5,6 +5,9 @@ from app.services.validator import (
     check_new_characters,
     check_consistency,
     check_circuit_breaker,
+    is_within_hard_word_count,
+    CHAPTER_HARD_MAX_CHARS,
+    CHAPTER_HARD_MIN_CHARS,
     CHAPTER_MAX_CHARS,
     CHAPTER_MIN_CHARS,
     CIRCUIT_BREAKER_LIMIT,
@@ -37,6 +40,32 @@ def test_check_word_count_at_boundaries_not_flagged():
 
 
 # ---------------------------------------------------------------------------
+# is_within_hard_word_count — Stage E regen trigger window 1000–1200
+# ---------------------------------------------------------------------------
+
+def test_hard_window_constants_inside_audit_window():
+    assert CHAPTER_MIN_CHARS <= CHAPTER_HARD_MIN_CHARS
+    assert CHAPTER_HARD_MAX_CHARS <= CHAPTER_MAX_CHARS
+
+
+def test_is_within_hard_word_count_inside():
+    assert is_within_hard_word_count(CHAPTER_HARD_MIN_CHARS) is True
+    assert is_within_hard_word_count(CHAPTER_HARD_MAX_CHARS) is True
+    assert is_within_hard_word_count((CHAPTER_HARD_MIN_CHARS + CHAPTER_HARD_MAX_CHARS) // 2) is True
+
+
+def test_is_within_hard_word_count_below_triggers_regen():
+    assert is_within_hard_word_count(CHAPTER_HARD_MIN_CHARS - 1) is False
+    # Even a value still inside the audit window (e.g. 950) is short enough to regen.
+    assert is_within_hard_word_count(950) is False
+
+
+def test_is_within_hard_word_count_above_triggers_regen():
+    assert is_within_hard_word_count(CHAPTER_HARD_MAX_CHARS + 1) is False
+    assert is_within_hard_word_count(1250) is False
+
+
+# ---------------------------------------------------------------------------
 # check_new_characters
 # ---------------------------------------------------------------------------
 
@@ -61,10 +90,18 @@ def test_check_new_characters_all_known_returns_empty():
 
 
 def test_check_new_characters_finds_unknown():
+    """Triggers the threshold (>= 8 unknown names) with a long roster.
+
+    When jieba is available only `nr`-tagged tokens are considered candidates,
+    so the text must include enough recognisable proper names; the fallback
+    sliding window also produces ample 2–4 char Chinese substrings here.
+    """
     char_whitelist: list[dict] = []
     name_blacklist: list[str] = []
-    # Text contains Chinese 2-char name-like sequences not in whitelist
-    text = "王五突然出现了。"
+    text = (
+        "王伟、张三、李雷、韩梅、刘强、赵刚、陈勇、杨柳、孙武、周瑜十人"
+        "突然一起出现，互相打了招呼。"
+    )
     result = check_new_characters(text, char_whitelist, name_blacklist)
     assert result == ["new_character"]
 
