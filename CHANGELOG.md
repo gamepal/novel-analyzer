@@ -1,0 +1,81 @@
+# 更新日志
+
+本文档记录 novel-analyzer 项目各里程碑版本的重要更迭，按时间倒序排列。
+
+格式约定：
+- **新增**：新增的功能或模块
+- **变更**：对已有行为的修改
+- **修复**：缺陷修复
+- **重构**：不改变外部行为的内部调整
+
+未来每完成一组重要变更，请在文件顶部追加新版本条目。
+
+---
+
+## [v0.3.0] — 2026-04-29
+
+主题：**多模型路由 · 自动重试 · 单会话登录**
+
+### 新增
+- DeepSeek + MoonShot 组合方案接入，模型路由扩展支持 DeepSeek V4 / Kimi 等多家供应商（`backend/app/llm/dispatcher.py`、`deepseek.py`）
+- 5 个后台 Worker：`auto_retry`（自动重试）、`failure`（失败归因）、`model_health`（模型健康度采集）、`stalled_sweeper`（僵死任务清理），支撑长时间流水线稳定性
+- 模型路由数据：`api_credential` 表 + `model_health` 表，配套 Alembic 迁移与多个 `seed_model_plans*.sql` 种子脚本
+- 任务失败原因记录字段（`task_failure_reason` 迁移）
+- 单会话登录链路：JWT 加 `sid` claim、`/ws/user` WebSocket 推送会话撤销、前端 `SessionWatcher` 与 401 单飞刷新
+- Redis 会话服务（`get_redis` 依赖、`fakeredis` 测试支持）
+- 章节手动重生成接口与前端入口
+
+### 变更
+- 章节长度窗口统一收敛到 1000–1200 字（同时覆盖标准/精修两档）
+- 下载文件名改用 RFC 5987 `filename*` 编码，修复中文文件名乱码
+- Nginx 暴露端口由 80 改为 3001，便于局域网访问
+
+### 修复
+- Stage C `task_analysis` 截断问题：解析失败时回退抢救部分 JSON
+- 章节页字段与后端 schema 对齐（chapter / flag_reason / is_active）
+- `new_character` 阈值由 3 调整为 8，降低误判
+- Stage E `char_whitelist` 兼容字符串列表与对象列表两种形态
+- 中文文件名上传编码（GBK / Latin-1 fallback）
+- `passlib` 替换为直接调用 `bcrypt`，规避兼容性问题
+- TIMESTAMP WITHOUT TIME ZONE 列统一使用 naive datetime
+
+---
+
+## [v0.2.0] — 2026-04-中旬
+
+主题：**前端重写 · 全中文化 · 文本预处理**
+
+### 新增
+- 前端按原型稿重写：暗色主题、富交互 UI、登录 / 仪表盘 / 上传 / 任务详情 / 章节审阅 / 管理员页（用户、模型计划）
+- 文本预处理器：编码、BOM、控制字符、标点、空白统一处理
+- Stage C 自动识别原文 POV，Stage E 强制第三人称限制视角输出
+- Next.js 14 + Docker Compose 全套服务编排（PostgreSQL、Redis、Worker、Nginx）
+
+### 变更
+- 前端 UI 文案全面中文化（两轮提交覆盖标签与剩余英文残留）
+- 章节审阅链接修复，下载按钮文案调整
+
+### 修复
+- 系统级冒烟测试后的多项参数微调
+- Stage F `completed_at` 改用 naive datetime
+- `role` 字段处理 asyncpg enum 列返回字符串的情况
+
+---
+
+## [v0.1.0] — 2026-04-中旬之前
+
+主题：**项目奠基 · Stage A–F 流水线雏形**
+
+### 新增
+- 后端脚手架：FastAPI + 配置加载、异步 SQLAlchemy session 工厂
+- 11 张核心表的 ORM 模型 + 枚举定义 + 初始 Alembic 迁移
+- LLM Provider 适配层：Kimi / Claude / Gemini
+- Stage A–F 六阶段流水线（扫描规划 → 批读摘要 → 骨架 → 60 章规划 → 章节摘要生成 → 格式化落盘）
+- Dispatcher 并发控制 + 断点续跑（resume-from-checkpoint）
+- Prompt 模板种子文件
+- Next.js 前端骨架：登录、仪表盘、新建任务、任务详情页
+- Supabase 集成（后续在 v0.2 阶段被自研后端完全替代）
+- 设计稿与实现计划文档（`docs/superpowers/specs/`、`docs/superpowers/plans/`）
+
+### 重构
+- 从 Supabase Edge Function 架构迁移到自研 FastAPI + Worker，PRD 升级到 v3.0
