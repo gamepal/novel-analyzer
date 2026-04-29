@@ -85,10 +85,18 @@ async def create_user(
 
 @router.get("/model-plans", response_model=list[ModelPlanResponse])
 async def list_model_plans(
+    active_only: bool = False,
     admin: User = Depends(require_admin),
     db: AsyncSession = Depends(get_db),
 ) -> list[ModelPlanResponse]:
-    result = await db.execute(select(ModelPlan).order_by(ModelPlan.created_at))
+    """List model plans. Pass ``active_only=true`` to hide deactivated plans
+    (e.g., for the task-creation picker, which should never show plans an
+    operator has deliberately retired). Admin management views call without
+    the flag to see the full inventory including is_active=false rows."""
+    stmt = select(ModelPlan).order_by(ModelPlan.created_at)
+    if active_only:
+        stmt = stmt.where(ModelPlan.is_active == True)  # noqa: E712
+    result = await db.execute(stmt)
     plans = result.scalars().all()
     return [ModelPlanResponse.model_validate(p) for p in plans]
 
@@ -232,9 +240,12 @@ async def restart_task(
     task.completed_at = None
     task.e_group_done = 0
 
-    # Delete all generated data for this task
+    # Delete all generated data for this task. GlobalConstant must be
+    # wiped alongside the others — its UNIQUE(task_id) constraint means a
+    # leftover row from a prior partial Stage C will crash the next run.
     await db.execute(delete(ChapterVersion).where(ChapterVersion.task_id == task_id))
     await db.execute(delete(BeatSheet).where(BeatSheet.task_id == task_id))
+    await db.execute(delete(GlobalConstant).where(GlobalConstant.task_id == task_id))
     await db.execute(delete(TaskAnalysis).where(TaskAnalysis.task_id == task_id))
     await db.execute(delete(NodeCard).where(NodeCard.task_id == task_id))
 

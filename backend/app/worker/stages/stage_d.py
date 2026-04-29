@@ -7,6 +7,7 @@ Runs consistency checks between consecutive chapters.
 import json
 import logging
 import uuid
+from datetime import datetime
 
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -92,6 +93,13 @@ _BEAT_SHEET_SYSTEM = (
     "- goal: 本章核心目标（20-40字）\n"
     "- input_state: 本章开始时的情节状态（30-50字）\n"
     "- output_state: 本章结束时的情节状态（30-50字）\n"
+    "\n"
+    "【衔接硬约束】\n"
+    "- 若提示中给出「上一章结束状态」，本章 input_state 必须与之在场景 / 时间 / 人物状态上自然对接，"
+    "不得跳到与上一章结束状态完全无关的新场景。\n"
+    "- 若需时空跳跃（换地点 / 换时间），input_state 须显式交代过渡，"
+    "例如以「三日后于…」「翌日清晨在…」开头，避免下一章开篇出现剧情断层。\n"
+    "\n"
     "只输出JSON，不要其他内容。"
 )
 
@@ -356,6 +364,19 @@ async def handle_stage_d(task_id: str):
             if parsed.get("title"):
                 existing_titles.append(parsed["title"])
 
+            # Heartbeat: bump task.updated_at every 10 chapters so the
+            # stalled_sweeper (which uses updated_at as the liveness signal)
+            # doesn't republish a slow-but-progressing Stage D run. Without
+            # this the task row sits untouched for the entire 60-chapter
+            # loop while only beat_sheets get inserted, looking dead to the
+            # sweeper after its 600s threshold.
+            if chapter_num % 10 == 0:
+                async with async_session_factory() as hb_session:
+                    hb_task = await hb_session.get(Task, tid)
+                    if hb_task is not None:
+                        hb_task.updated_at = datetime.utcnow()
+                        await hb_session.commit()
+
             logger.info(
                 "Stage D: chapter %d/%d done (placeholder=%s, inconsistent=%s), task=%s",
                 chapter_num, _TOTAL_CHAPTERS,
@@ -380,7 +401,14 @@ async def handle_stage_d(task_id: str):
                 await fail_session.commit()
             return
 
-        # 8. Publish stage "E"
+        # 8. Advance task.status BEFORE publishing so the UI sees
+        # PROCESSING_E immediately rather than lagging until a worker
+        # picks up the E message from the queue.
+        async with async_session_factory() as advance_session:
+            advance_task = await advance_session.get(Task, tid)
+            if advance_task is not None:
+                advance_task.status = TaskStatus.PROCESSING_E
+                await advance_session.commit()
         await redis.publish_stage(settings.stream_name, task_id, "E")
         logger.info(
             "Stage D complete: task=%s, %d placeholders, published stage E",

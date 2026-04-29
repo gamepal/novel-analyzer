@@ -4,6 +4,7 @@ import pytest
 from app.models.enums import Tier
 from app.worker.stages.stage_e import (
     _build_length_feedback,
+    _CHAPTER_SYSTEM,
     _MAX_CHAPTER_CHARS,
     _MAX_LENGTH_REGEN_ATTEMPTS,
     _MIN_CHAPTER_CHARS,
@@ -11,6 +12,15 @@ from app.worker.stages.stage_e import (
     build_chapter_prompt,
     generate_chapter_with_length_retry,
 )
+
+
+def test_chapter_system_prompt_exempts_final_chapter_from_hook_rule():
+    # Rule ④ "章尾钩子" otherwise demands every chapter end on a hook —
+    # which would force the final chapter into "to be continued" territory.
+    # The system prompt must defer to the user prompt's closure block for
+    # the final chapter.
+    assert "章尾钩子" in _CHAPTER_SYSTEM
+    assert "终章除外" in _CHAPTER_SYSTEM
 
 
 def test_build_chapter_prompt_standard():
@@ -27,8 +37,9 @@ def test_build_chapter_prompt_short():
     gc = {"char_whitelist": []}
     prompt = build_chapter_prompt(5, beat, gc, "上一章结尾", "内容", "框架", Tier.SHORT)
     assert "上一章终点" in prompt
-    # Both tiers now share the same 1000–1200 char target.
-    assert "1000" in prompt and "1200" in prompt
+    assert str(_MIN_CHAPTER_CHARS) in prompt
+    assert str(_MAX_CHAPTER_CHARS) in prompt
+    assert str(_TARGET_CHAPTER_CHARS) in prompt
 
 
 def test_build_chapter_prompt_chapter1_uses_story_framework():
@@ -89,6 +100,50 @@ def test_build_chapter_prompt_chapter_number_zero_padded():
 
     prompt2 = build_chapter_prompt(60, beat, gc, "prev", "内容", "框架", Tier.STANDARD)
     assert "第60章" in prompt2
+
+
+# ---------------------------------------------------------------------------
+# Per-chapter strategic instructions (opening hook, transitions, closure).
+# These guard the prompt-engineering improvements in build_chapter_prompt.
+# ---------------------------------------------------------------------------
+
+def test_build_chapter_prompt_chapter1_includes_opening_hook_directive():
+    beat = {"title": "开篇", "goal": "建立世界", "input_state": "起点", "output_state": "终点"}
+    gc = {"char_whitelist": []}
+    prompt = build_chapter_prompt(1, beat, gc, "", "卡片素材", "宏大世界观", Tier.STANDARD)
+    # Opening-hook block must appear for chapter 1 only.
+    assert "开篇钩子要求" in prompt
+    assert "前 200 字" in prompt
+    # Chapter 1 must NOT carry the inter-chapter transition block.
+    assert "衔接要求" not in prompt
+    # Chapter 1 must NOT carry the terminal closure block.
+    assert "终章收束要求" not in prompt
+
+
+def test_build_chapter_prompt_middle_chapter_includes_transition_directive():
+    beat = {"title": "途中", "goal": "推进剧情", "input_state": "起点", "output_state": "终点"}
+    gc = {"char_whitelist": []}
+    prompt = build_chapter_prompt(30, beat, gc, "前章末状态", "卡片", "框架", Tier.STANDARD)
+    assert "衔接要求" in prompt
+    assert "前章末状态" in prompt
+    # Middle chapters must NOT receive the chapter 1 hook block.
+    assert "开篇钩子要求" not in prompt
+    # Middle chapters must NOT receive the terminal closure block.
+    assert "终章收束要求" not in prompt
+
+
+def test_build_chapter_prompt_final_chapter_includes_closure_directive():
+    beat = {"title": "终章", "goal": "收束故事", "input_state": "起点", "output_state": "终点"}
+    gc = {"char_whitelist": []}
+    prompt = build_chapter_prompt(60, beat, gc, "前章末状态", "卡片", "框架", Tier.STANDARD)
+    # Final chapter gets BOTH the inter-chapter transition AND the closure
+    # block (transition because chapter != 1; closure because chapter == 60).
+    assert "衔接要求" in prompt
+    assert "终章收束要求" in prompt
+    # The closure block must explicitly forbid open-ended endings.
+    assert "未完待续" in prompt
+    # And must signal that the章尾钩子 rule is waived for this chapter.
+    assert "豁免" in prompt
 
 
 # ---------------------------------------------------------------------------
@@ -213,7 +268,8 @@ async def test_regen_loop_all_short_exhausts_attempts_returns_last():
 
 @pytest.mark.asyncio
 async def test_regen_loop_long_then_ok_uses_one_retry_with_compress_feedback():
-    outputs = [_ch(1400), _ch(1100)]
+    over_max = _MAX_CHAPTER_CHARS + 200
+    outputs = [_ch(over_max), _ch(_TARGET_CHAPTER_CHARS)]
     captured: list[str] = []
 
     async def llm(prompt: str, attempt: int) -> str:
@@ -224,13 +280,13 @@ async def test_regen_loop_long_then_ok_uses_one_retry_with_compress_feedback():
         base_prompt="BP", call_llm=llm,
     )
     assert last == 1
-    assert wc == 1100
+    assert wc == _TARGET_CHAPTER_CHARS
     # Over-max feedback must instruct compression, not expansion.
     retry_prompt = captured[1]
-    assert "1400" in retry_prompt
+    assert str(over_max) in retry_prompt
     assert "压缩" in retry_prompt
     assert "扩展" not in retry_prompt
-    assert content == _ch(1100)
+    assert content == _ch(_TARGET_CHAPTER_CHARS)
 
 
 @pytest.mark.asyncio

@@ -16,7 +16,9 @@ from app.infra.redis_client import RedisClient
 from app.models.audit_log import AuditLog
 from app.models.beat_sheet import BeatSheet
 from app.models.chapter_version import ChapterVersion
+from app.models.global_constant import GlobalConstant
 from app.models.enums import AuditActionType, NodeCardQuality, TaskStatus, Tier
+from app.models.model_health import ModelHealth
 from app.models.model_plan import ModelPlan
 from app.models.node_card import NodeCard
 from app.models.task import Task
@@ -29,6 +31,68 @@ from app.services.preprocessor import count_words, detect_and_decode, preprocess
 router = APIRouter(prefix="/api/tasks", tags=["tasks"])
 
 CHAPTER_PATTERN = re.compile(r"第[一二三四五六七八九十百千\d]+章")
+
+
+@router.get("/available-plans")
+async def list_available_model_plans(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    """Return every model plan plus a per-plan ``health_ok`` flag derived
+    from joining model_health.is_ok against each plan's six referenced
+    SKUs (B/CD/E primary + fallback). The picker uses health_ok — not
+    is_active — to decide which plans to gray out, so the operator sees
+    "available" plans highlighted and only model-chain failures dimmed.
+
+    health_ok values:
+      * True   → every referenced SKU has a healthy probe row
+      * False  → at least one SKU has an unhealthy probe row
+      * None   → at least one SKU has never been probed (insufficient data)
+
+    Separated from the admin /model-plans endpoint so non-admin users can
+    still load the picker — that one requires admin role and would 403 a
+    non-admin into an empty list."""
+    plan_rows = await db.execute(
+        select(ModelPlan).order_by(
+            ModelPlan.is_active.desc(), ModelPlan.created_at
+        )
+    )
+    plans = list(plan_rows.scalars().all())
+
+    health_rows = await db.execute(select(ModelHealth))
+    health_by_model: dict[str, bool] = {
+        h.model_name: bool(h.is_ok) for h in health_rows.scalars().all()
+    }
+
+    out: list[dict] = []
+    for p in plans:
+        referenced = [
+            p.stage_b_primary, p.stage_b_fallback,
+            p.stage_cd_primary, p.stage_cd_fallback,
+            p.stage_e_primary, p.stage_e_fallback,
+        ]
+        statuses = [health_by_model.get(m) for m in referenced if m]
+        if not statuses:
+            health_ok: bool | None = None
+        elif None in statuses:
+            health_ok = None
+        else:
+            health_ok = all(statuses)
+
+        out.append({
+            "id": str(p.id),
+            "plan_name": p.plan_name,
+            "stage_b_primary": p.stage_b_primary,
+            "stage_b_fallback": p.stage_b_fallback,
+            "stage_cd_primary": p.stage_cd_primary,
+            "stage_cd_fallback": p.stage_cd_fallback,
+            "stage_e_primary": p.stage_e_primary,
+            "stage_e_fallback": p.stage_e_fallback,
+            "is_active": p.is_active,
+            "health_ok": health_ok,
+            "created_at": p.created_at.isoformat() if p.created_at else None,
+        })
+    return out
 
 
 async def _enrich_task_responses(
@@ -494,6 +558,10 @@ async def retry_task(
 
         await db.execute(delete(ChapterVersion).where(ChapterVersion.task_id == task_id))
         await db.execute(delete(BeatSheet).where(BeatSheet.task_id == task_id))
+        # GlobalConstant has UNIQUE(task_id); a leftover row from a prior
+        # partial Stage C run would crash the next run with a constraint
+        # violation, so wipe it alongside the others on full restart.
+        await db.execute(delete(GlobalConstant).where(GlobalConstant.task_id == task_id))
         await db.execute(delete(TaskAnalysis).where(TaskAnalysis.task_id == task_id))
         await db.execute(delete(NodeCard).where(NodeCard.task_id == task_id))
 

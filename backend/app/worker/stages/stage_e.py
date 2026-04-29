@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import uuid
+from datetime import datetime
 
 from sqlalchemy import func, select
 
@@ -43,6 +44,21 @@ logger = logging.getLogger(__name__)
 _TOTAL_CHAPTERS = 60
 _GROUPS = [(1, 30), (31, 60)]
 
+# Number of chapters generated in parallel within a single Stage E run for
+# one task. The wall-clock floor used to be `60 chapters × ~20s/chapter ≈
+# 20 min` because chapters ran sequentially; with this set to 5 the same
+# 60 chapters finish in ~4 min. Conservative because each in-flight chapter
+# is one LLM call against the same API key — too high and we trip provider
+# RPM/concurrency caps. With 5 worker replicas × 5 in-flight chapters that's
+# 25 simultaneous LLM calls per provider key, which is well within typical
+# Moonshot/DeepSeek-V4 limits.
+_STAGE_E_CHAPTER_CONCURRENCY = 5
+
+# Heartbeat cadence for the lock-renewal + updated_at task that runs in
+# parallel with the chapter batch. Must be < min(_LOCK_TTL_SEC,
+# stalled_sweeper.STALL_THRESHOLD_SEC) by a comfortable margin.
+_STAGE_E_HEARTBEAT_SEC = 120
+
 _CHAPTER_SYSTEM = (
     "你是小说大纲写作专家。根据提供的Beat Sheet和素材，撰写本章梗概。\n"
     "\n"
@@ -63,7 +79,8 @@ _CHAPTER_SYSTEM = (
     "① 场景锚点：开篇 3 句内用感官细节（视/听/嗅/触/温度/光线等）确立时间、地点、氛围。\n"
     "② 章内冲突：必须具备显性冲突（对话摩擦、行动阻碍）或隐性冲突（内心撕裂、信息落差）其一。\n"
     "③ 状态变化：章末人物的处境、关系或认知须与章首呈现可见差异，不得原地踏步。\n"
-    "④ 章尾钩子：末句制造悬念、反转或紧迫感；禁止以感悟、总结、抒情升华收尾。\n"
+    "④ 章尾钩子：末句制造悬念、反转或紧迫感；禁止以感悟、总结、抒情升华收尾。"
+    "（终章除外 —— 若 user 提示中标明本章为「全书最终章」，须按其中的【终章收束要求】执行，不得再设钩子。）\n"
     "\n"
     "【叙事标准】\n"
     "- 用动作序列、对话冲突、环境变化推进情节，而非解释与陈述。\n"
@@ -219,8 +236,40 @@ def build_chapter_prompt(
 
     if chapter == 1:
         lines.append(f"故事框架: {story_framework}")
+        lines += [
+            "",
+            "【开篇钩子要求 — 仅适用于第1章】",
+            "本章为全书第1章，须在开篇 5 句话内出现一个具体的「异常 / 冲突 / 谜团 / 转折」作为钩子，"
+            "例如：陌生来客闯入、不寻常的发现、突如其来的威胁、违反常理的现象、人物身上的异变等。"
+            "禁止用环境描写、人物自述或回忆温吞铺陈。"
+            "读者读完前 200 字若仍未感知到「有事发生」，即为失败。"
+            "钩子事件必须取自节点卡素材，不得自行虚构新情节或新角色。",
+        ]
     else:
         lines.append(f"上一章终点: {prev_output_state}")
+        lines += [
+            "",
+            "【衔接要求】",
+            "本章开篇必须从「上一章终点」描述的场景 / 时间 / 人物状态自然延续，"
+            "不得跳到与上一章终点完全无关的新场景。"
+            "若时空跳跃确有必要（换地点、换时间），开篇 1 句内须明确交代过渡，"
+            "例如「三日后」「出城百里」「翌日清晨」「待他再睁眼时」，避免读者产生剧情断层感。"
+            "本章 input_state 应与上一章 output_state 在语义上对接。",
+        ]
+
+    if chapter == _TOTAL_CHAPTERS:
+        lines += [
+            "",
+            "【终章收束要求 — 仅适用于全书最终章】",
+            f"本章为全书第{_TOTAL_CHAPTERS}章，即最终章。",
+            "豁免系统提示中【每章四要素】第 ④ 条「章尾钩子」—— 末句不得制造新悬念，必须给出明确收束。",
+            "本章须满足：",
+            "① 解决主线核心冲突，不得遗留主要矛盾未决；",
+            "② 交代主要人物的最终去向 / 命运 / 关系结局，所有重要人物均应有明确归宿；",
+            "③ 末段以余韵性收尾 —— 场景定格、关键物件、关键意象、或人物的一个决定性动作 / 对白 —— 传达「故事到此为止」的完结感；",
+            "④ 严禁以「未完待续」「下一段旅程」「新的开始」「故事还在继续」「等待下一次相遇」等开放式语句收尾；",
+            "⑤ 收束依据须取自节点卡素材中的最终事件，不得新增虚构结局。",
+        ]
 
     lines += [
         "",
@@ -292,11 +341,9 @@ async def _call_llm_e(
 
 # Keep the lock short so an ungraceful shutdown (SIGKILL past docker's grace
 # period) doesn't leave the task wedged for an hour. The handler renews the
-# TTL after every chapter — see _renew_lock_tick.
+# Per-stage lock TTL. The chapter batch's _heartbeat_loop renews this on
+# _STAGE_E_HEARTBEAT_SEC cadence, which must stay safely under this TTL.
 _LOCK_TTL_SEC = 600
-# How often to bump the lock's expiry (in chapters). 10 means we refresh at
-# most every 10 chapters, well inside the 600s TTL for typical runs.
-_LOCK_RENEW_EVERY_N_CHAPTERS = 10
 _LLM_CALL_TIMEOUT_SEC = 180  # per-chapter hard timeout; covers slow LLM calls
 
 
@@ -551,262 +598,343 @@ async def handle_stage_e(task_id: str):
                 )
                 already_done: set[int] = {int(row[0]) for row in existing.all()}
 
-            # prev_output_state for chapter continuity within this group
-            # For group 0, chapter 1 uses story_framework; others need prior output_state
-            # We build a running state across the entire 60-chapter sequence
-            # Load the output_state from the last chapter of the previous group if needed
-            prev_output_state = ""
+            # Pre-compute the prev_output_state chain for every chapter in
+            # this group. Each chapter's continuity hint is derived purely
+            # from beat sheets (the planning document — all known after
+            # Stage D), so it does NOT depend on any chapter actually being
+            # generated yet. This is what makes parallel chapter generation
+            # below safe.
+            prev_state_chain: dict[int, str] = {}
+            running_state = ""
             if chap_start > 1:
-                prev_beat = beat_sheets_by_chapter.get(chap_start - 1)
-                if prev_beat:
-                    prev_output_state = prev_beat.output_state
+                seed_beat = beat_sheets_by_chapter.get(chap_start - 1)
+                if seed_beat and seed_beat.output_state:
+                    running_state = seed_beat.output_state.strip()
+            for ch in range(chap_start, chap_end + 1):
+                prev_state_chain[ch] = running_state
+                cur_beat = beat_sheets_by_chapter.get(ch)
+                if cur_beat:
+                    nxt = (cur_beat.output_state or "").strip()
+                    if nxt:
+                        running_state = nxt
 
-            # Generate chapters in this group
-            for chapter_num in range(chap_start, chap_end + 1):
-                # Periodically extend the lock TTL so a long run doesn't
-                # lose its claim mid-way. Only renews if we still own it;
-                # noop otherwise.
-                if chapter_num % _LOCK_RENEW_EVERY_N_CHAPTERS == 0:
-                    try:
-                        await redis.renew_task_lock(
-                            task_id, "E", lock_token, _LOCK_TTL_SEC
-                        )
-                    except Exception:
-                        logger.warning(
-                            "Stage E: lock renew failed task=%s chapter=%d",
-                            task_id, chapter_num, exc_info=True,
-                        )
+            # Heartbeat coroutine: renews the Stage E lock AND bumps
+            # task.updated_at on a fixed cadence, regardless of how many
+            # chapters are mid-flight. Without this, the parallel gather
+            # below could run for 4+ minutes without touching the task row,
+            # making stalled_sweeper republish a perfectly healthy run.
+            async def _heartbeat_loop():
+                try:
+                    while True:
+                        await asyncio.sleep(_STAGE_E_HEARTBEAT_SEC)
+                        try:
+                            await redis.renew_task_lock(
+                                task_id, "E", lock_token, _LOCK_TTL_SEC
+                            )
+                        except Exception:
+                            logger.warning(
+                                "Stage E: lock renew failed task=%s",
+                                task_id, exc_info=True,
+                            )
+                        try:
+                            async with async_session_factory() as hb_session:
+                                hb_task = await hb_session.get(Task, tid)
+                                if hb_task is not None:
+                                    hb_task.updated_at = datetime.utcnow()
+                                    await hb_session.commit()
+                        except Exception:
+                            logger.warning(
+                                "Stage E: heartbeat updated_at failed task=%s",
+                                task_id, exc_info=True,
+                            )
+                except asyncio.CancelledError:
+                    raise
+
+            # Per-chapter coroutine. Each call holds the semaphore for one
+            # slot, so at most _STAGE_E_CHAPTER_CONCURRENCY chapters are
+            # generating against the LLM provider at any moment. Each
+            # chapter's prompt inputs (beat, cards, prev_output_state) are
+            # fully determined before the gather starts — no shared mutable
+            # state in the hot path.
+            chapter_semaphore = asyncio.Semaphore(_STAGE_E_CHAPTER_CONCURRENCY)
+            char_whitelist_snapshot = list(gc_data["char_whitelist"] or [])
+            name_blacklist_snapshot = list(gc_data["name_blacklist"] or [])
+
+            async def _process_one_chapter(chapter_num: int):
+                """Generate, validate, and persist a single chapter.
+
+                Returns ``(chapter_num, content)`` on success; ``None`` if
+                the chapter was already saved (idempotent skip). Raises
+                only on totally unexpected programmer errors — LLM /
+                validation failures are caught and persisted as flagged.
+                """
                 if chapter_num in already_done:
-                    # Chain prev_output_state from the beat we trust.
-                    prior_beat = beat_sheets_by_chapter.get(chapter_num)
-                    if prior_beat:
-                        prev_output_state = prior_beat.output_state
                     logger.info(
                         "Stage E: chapter %d already saved, skipping, task=%s",
                         chapter_num, task_id,
                     )
-                    continue
-                beat = beat_sheets_by_chapter.get(chapter_num)
-                if beat is None:
-                    logger.error(
-                        "Stage E: no beat sheet for chapter %d, task=%s",
-                        chapter_num, task_id,
-                    )
-                    beat_dict = {
-                        "title": "",
-                        "goal": "",
-                        "input_state": "",
-                        "output_state": "",
-                    }
-                    is_placeholder = True
-                else:
-                    beat_dict = {
-                        "title": beat.title,
-                        "goal": beat.goal,
-                        "input_state": beat.input_state,
-                        "output_state": beat.output_state,
-                    }
-                    is_placeholder = beat.is_placeholder
+                    return None
 
-                # Build card context from source_node_card_ids
-                source_ids = beat.source_node_card_ids if beat else []
-                cards_parts: list[str] = []
-                for cid in source_ids:
-                    card = cards_by_id.get(str(cid))
-                    if card:
-                        event_main = (card.content_json or {}).get("event_main", "")
-                        cards_parts.append(event_main)
-                cards_text = "\n".join(cards_parts) if cards_parts else "（无关联卡片内容）"
-
-                prompt = build_chapter_prompt(
-                    chapter=chapter_num,
-                    beat=beat_dict,
-                    global_constants=gc_data,
-                    prev_output_state=prev_output_state,
-                    cards_text=cards_text,
-                    story_framework=story_framework,
-                    tier=tier,
-                )
-
-                content = ""
-                word_count = 0
-                flags: list[str] = []
-                chapter_status = "flagged"
-
-                try:
-                    async def _call_llm(p: str, attempt: int) -> str:
-                        async with async_session_factory() as llm_session:
-                            raw = await _call_llm_e(
-                                model_name=model_name,
-                                user_prompt=p,
-                                task_id=tid,
-                                run_no=run_no,
-                                retry_count=attempt,
-                                session=llm_session,
-                                fallback_model=fallback_name,
-                            )
-                            await llm_session.commit()
-                        if attempt > 0:
-                            logger.info(
-                                "Stage E: chapter %d length-regen attempt %d, task=%s",
-                                chapter_num, attempt, task_id,
-                            )
-                        return raw
-
-                    content, word_count, _attempts = await generate_chapter_with_length_retry(
-                        base_prompt=prompt,
-                        call_llm=_call_llm,
-                    )
-                    if not is_within_hard_word_count(word_count):
-                        logger.warning(
-                            "Stage E: chapter %d length %d still outside hard "
-                            "window after %d retries, persisting flagged, task=%s",
-                            chapter_num, word_count,
-                            _MAX_LENGTH_REGEN_ATTEMPTS, task_id,
+                async with chapter_semaphore:
+                    beat = beat_sheets_by_chapter.get(chapter_num)
+                    if beat is None:
+                        logger.error(
+                            "Stage E: no beat sheet for chapter %d, task=%s",
+                            chapter_num, task_id,
                         )
+                        beat_dict = {
+                            "title": "",
+                            "goal": "",
+                            "input_state": "",
+                            "output_state": "",
+                        }
+                        is_placeholder = True
+                        source_ids: list = []
+                    else:
+                        beat_dict = {
+                            "title": beat.title,
+                            "goal": beat.goal,
+                            "input_state": beat.input_state,
+                            "output_state": beat.output_state,
+                        }
+                        is_placeholder = beat.is_placeholder
+                        source_ids = beat.source_node_card_ids or []
 
-                    # Validate (audit window 900–1300)
-                    flags += check_word_count(word_count, tier)
-                    flags += check_new_characters(
-                        content,
-                        gc_data["char_whitelist"],
-                        gc_data["name_blacklist"],
+                    cards_parts: list[str] = []
+                    for cid in source_ids:
+                        card = cards_by_id.get(str(cid))
+                        if card:
+                            event_main = (card.content_json or {}).get("event_main", "")
+                            cards_parts.append(event_main)
+                    cards_text = "\n".join(cards_parts) if cards_parts else "（无关联卡片内容）"
+
+                    prompt = build_chapter_prompt(
+                        chapter=chapter_num,
+                        beat=beat_dict,
+                        global_constants=gc_data,
+                        prev_output_state=prev_state_chain[chapter_num],
+                        cards_text=cards_text,
+                        story_framework=story_framework,
+                        tier=tier,
                     )
 
-                    if is_placeholder:
-                        flags.append("placeholder_beat")
-
-                    chapter_status = "flagged" if flags else "done"
-                    prev_output_state = beat_dict["output_state"]
-
-                except Exception as exc:
-                    logger.exception(
-                        "Stage E: chapter %d failed: %s, task=%s",
-                        chapter_num, exc, task_id,
-                    )
                     content = ""
                     word_count = 0
-                    flags = ["generation_error"]
+                    flags: list[str] = []
                     chapter_status = "flagged"
 
-                # Save ChapterVersion
-                async with async_session_factory() as save_session:
-                    cv = ChapterVersion(
-                        task_id=tid,
-                        chapter=chapter_num,
-                        version=1,
-                        content=content,
-                        word_count=word_count,
-                        status=chapter_status,
-                        flag_reason=flags,
-                        is_active=True,
-                        created_by="auto",
-                    )
-                    save_session.add(cv)
-                    await save_session.commit()
-
-                # Auto-promote: any nr-tagged name that appears ≥N times in
-                # this freshly produced chapter is almost certainly a real
-                # recurring character. Add it to the whitelist so the same
-                # name doesn't trip `new_character` on the next chapter.
-                if content:
-                    known_set = set()
-                    for e in (gc_data["char_whitelist"] or []):
-                        if isinstance(e, dict):
-                            known_set.add(e.get("name", ""))
-                            for a in e.get("aliases", []) or []:
-                                known_set.add(a)
-                        elif isinstance(e, str):
-                            known_set.add(e)
-                    known_set.discard("")
-                    counts = _count_chapter_name_occurrences(content)
-                    promote = [
-                        n for n, c in counts.items()
-                        if c >= _RECURRING_NAME_PROMOTE_THRESHOLD
-                        and n not in known_set
-                    ]
-                    if promote:
-                        async with async_session_factory() as wl_session:
-                            gc_row = await wl_session.execute(
-                                select(GlobalConstant).where(
-                                    GlobalConstant.task_id == tid
+                    try:
+                        async def _call_llm(p: str, attempt: int) -> str:
+                            async with async_session_factory() as llm_session:
+                                raw = await _call_llm_e(
+                                    model_name=model_name,
+                                    user_prompt=p,
+                                    task_id=tid,
+                                    run_no=run_no,
+                                    retry_count=attempt,
+                                    session=llm_session,
+                                    fallback_model=fallback_name,
                                 )
-                            )
-                            gc_live: GlobalConstant = gc_row.scalar_one()
-                            new_list = list(gc_live.char_whitelist or [])
-                            for name in promote:
-                                new_list.append({"name": name, "aliases": []})
-                            gc_live.char_whitelist = new_list
-                            await wl_session.commit()
-                            gc_data["char_whitelist"] = new_list
-                        logger.info(
-                            "Stage E: auto-promoted %d recurring names from "
-                            "chapter %d (%s), task=%s",
-                            len(promote), chapter_num, ", ".join(promote),
-                            task_id,
+                                await llm_session.commit()
+                            if attempt > 0:
+                                logger.info(
+                                    "Stage E: chapter %d length-regen attempt %d, task=%s",
+                                    chapter_num, attempt, task_id,
+                                )
+                            return raw
+
+                        content, word_count, _attempts = await generate_chapter_with_length_retry(
+                            base_prompt=prompt,
+                            call_llm=_call_llm,
                         )
-                        # Newly-promoted names may already exist in older
-                        # flagged chapters — re-validate so the breaker
-                        # reflects current reality, not history.
-                        cleared_now = await _reconcile_new_character_flags(
-                            tid, gc_data["char_whitelist"], gc_data["name_blacklist"]
-                        )
-                        if cleared_now:
-                            logger.info(
-                                "Stage E: reconciled %d chapters after promote, "
-                                "task=%s", cleared_now, task_id,
+                        if not is_within_hard_word_count(word_count):
+                            logger.warning(
+                                "Stage E: chapter %d length %d still outside hard "
+                                "window after %d retries, persisting flagged, task=%s",
+                                chapter_num, word_count,
+                                _MAX_LENGTH_REGEN_ATTEMPTS, task_id,
                             )
 
-                # Circuit breaker: count flagged active chapters whose flags
-                # are NOT purely `new_character` — new-character findings are
-                # a discovery signal, not a quality failure, and the
-                # reconcile pass above already removed resolved ones.
-                async with async_session_factory() as cb_session:
-                    cb_rows = await cb_session.execute(
-                        select(ChapterVersion.flag_reason).where(
-                            ChapterVersion.task_id == tid,
-                            ChapterVersion.is_active == True,
-                            ChapterVersion.status == "flagged",
+                        flags += check_word_count(word_count, tier)
+                        # Validate against the SNAPSHOT of the whitelist
+                        # taken before the gather started — keeps the
+                        # parallel chapters from racing on the shared dict.
+                        # Names promoted by other chapters in this batch
+                        # will be picked up by the post-batch reconcile.
+                        flags += check_new_characters(
+                            content,
+                            char_whitelist_snapshot,
+                            name_blacklist_snapshot,
                         )
-                    )
-                    flagged_count = 0
-                    for (reasons,) in cb_rows.all():
-                        reasons_set = set(reasons or [])
-                        if reasons_set - NON_BREAKER_FLAGS:
-                            flagged_count += 1
 
-                if check_circuit_breaker(flagged_count):
-                    logger.error(
-                        "Stage E: circuit breaker triggered (%d flagged), task=%s",
-                        flagged_count, task_id,
-                    )
-                    async with async_session_factory() as fail_session:
-                        fail_task: Task = await fail_session.get(Task, tid)
-                        mark_task_failed(
-                            fail_task,
-                            "E",
-                            TaskStatus.QUALITY_ERROR,
-                            reason=(
-                                f"Stage E 质量熔断器触发：已标记章节数 {flagged_count} "
-                                "达到阈值（≥31），停止继续扩写以避免浪费 token。"
-                            ),
+                        if is_placeholder:
+                            flags.append("placeholder_beat")
+
+                        chapter_status = "flagged" if flags else "done"
+
+                    except Exception as exc:
+                        logger.exception(
+                            "Stage E: chapter %d failed: %s, task=%s",
+                            chapter_num, exc, task_id,
                         )
-                        await fail_session.commit()
-                    return
+                        content = ""
+                        word_count = 0
+                        flags = ["generation_error"]
+                        chapter_status = "flagged"
 
-                # Publish progress
-                progress_data = json.dumps({
-                    "stage": "E",
-                    "chapter": chapter_num,
-                    "total": _TOTAL_CHAPTERS,
-                    "status": chapter_status,
-                })
-                await redis.publish_progress(task_id, progress_data)
+                    async with async_session_factory() as save_session:
+                        cv = ChapterVersion(
+                            task_id=tid,
+                            chapter=chapter_num,
+                            version=1,
+                            content=content,
+                            word_count=word_count,
+                            status=chapter_status,
+                            flag_reason=flags,
+                            is_active=True,
+                            created_by="auto",
+                        )
+                        save_session.add(cv)
+                        await save_session.commit()
 
-                logger.info(
-                    "Stage E: chapter %d/%d done (status=%s, flags=%s), task=%s",
-                    chapter_num, _TOTAL_CHAPTERS, chapter_status, flags, task_id,
+                    progress_data = json.dumps({
+                        "stage": "E",
+                        "chapter": chapter_num,
+                        "total": _TOTAL_CHAPTERS,
+                        "status": chapter_status,
+                    })
+                    await redis.publish_progress(task_id, progress_data)
+
+                    logger.info(
+                        "Stage E: chapter %d/%d done (status=%s, flags=%s), task=%s",
+                        chapter_num, _TOTAL_CHAPTERS, chapter_status, flags, task_id,
+                    )
+
+                    return (chapter_num, content)
+
+            # Run the chapter batch under a heartbeat coroutine so the
+            # external lock + updated_at don't go stale during the gather.
+            heartbeat_task = asyncio.create_task(_heartbeat_loop())
+            try:
+                chapter_results = await asyncio.gather(
+                    *[
+                        _process_one_chapter(ch)
+                        for ch in range(chap_start, chap_end + 1)
+                    ],
+                    return_exceptions=True,
                 )
+            finally:
+                heartbeat_task.cancel()
+                try:
+                    await heartbeat_task
+                except asyncio.CancelledError:
+                    pass
+
+            # Post-batch: aggregate name occurrences across every freshly
+            # generated chapter, promote the recurring ones in a single
+            # whitelist update, and reconcile any chapters that were
+            # flagged for those names against the now-larger whitelist.
+            fresh_contents: list[str] = []
+            for r in chapter_results:
+                if isinstance(r, Exception):
+                    logger.error(
+                        "Stage E: chapter task raised %s, task=%s",
+                        r, task_id, exc_info=r,
+                    )
+                    continue
+                if r is None:
+                    continue
+                _ch_num, content = r
+                if content:
+                    fresh_contents.append(content)
+
+            if fresh_contents:
+                known_set: set[str] = set()
+                for e in (gc_data["char_whitelist"] or []):
+                    if isinstance(e, dict):
+                        known_set.add(e.get("name", ""))
+                        for a in e.get("aliases", []) or []:
+                            known_set.add(a)
+                    elif isinstance(e, str):
+                        known_set.add(e)
+                known_set.discard("")
+
+                aggregated_counts: dict[str, int] = {}
+                for content in fresh_contents:
+                    for name, count in _count_chapter_name_occurrences(content).items():
+                        aggregated_counts[name] = aggregated_counts.get(name, 0) + count
+
+                promote = [
+                    n for n, c in aggregated_counts.items()
+                    if c >= _RECURRING_NAME_PROMOTE_THRESHOLD
+                    and n not in known_set
+                ]
+                if promote:
+                    async with async_session_factory() as wl_session:
+                        gc_row = await wl_session.execute(
+                            select(GlobalConstant).where(
+                                GlobalConstant.task_id == tid
+                            )
+                        )
+                        gc_live: GlobalConstant = gc_row.scalar_one()
+                        new_list = list(gc_live.char_whitelist or [])
+                        for name in promote:
+                            new_list.append({"name": name, "aliases": []})
+                        gc_live.char_whitelist = new_list
+                        await wl_session.commit()
+                        gc_data["char_whitelist"] = new_list
+                    logger.info(
+                        "Stage E: auto-promoted %d recurring names from group "
+                        "%d (%s), task=%s",
+                        len(promote), group_idx, ", ".join(promote), task_id,
+                    )
+
+            cleared = await _reconcile_new_character_flags(
+                tid, gc_data["char_whitelist"], gc_data["name_blacklist"]
+            )
+            if cleared:
+                logger.info(
+                    "Stage E: reconciled %d chapters after group %d, task=%s",
+                    cleared, group_idx, task_id,
+                )
+
+            # Circuit breaker check: post-batch instead of per-chapter.
+            # In the worst case (LLM hallucination spree) we burn one
+            # group's tokens before tripping vs. aborting at chapter 31
+            # sequentially — acceptable trade for the wall-clock speedup,
+            # since the parallel batch finishes in minutes either way.
+            async with async_session_factory() as cb_session:
+                cb_rows = await cb_session.execute(
+                    select(ChapterVersion.flag_reason).where(
+                        ChapterVersion.task_id == tid,
+                        ChapterVersion.is_active == True,  # noqa: E712
+                        ChapterVersion.status == "flagged",
+                    )
+                )
+                flagged_count = 0
+                for (reasons,) in cb_rows.all():
+                    reasons_set = set(reasons or [])
+                    if reasons_set - NON_BREAKER_FLAGS:
+                        flagged_count += 1
+
+            if check_circuit_breaker(flagged_count):
+                logger.error(
+                    "Stage E: circuit breaker triggered (%d flagged), task=%s",
+                    flagged_count, task_id,
+                )
+                async with async_session_factory() as fail_session:
+                    fail_task: Task = await fail_session.get(Task, tid)
+                    mark_task_failed(
+                        fail_task,
+                        "E",
+                        TaskStatus.QUALITY_ERROR,
+                        reason=(
+                            f"Stage E 质量熔断器触发：已标记章节数 {flagged_count} "
+                            "达到阈值（≥31），停止继续扩写以避免浪费 token。"
+                        ),
+                    )
+                    await fail_session.commit()
+                return
 
             # After each group: update e_group_done
             async with async_session_factory() as session:
@@ -818,7 +946,13 @@ async def handle_stage_e(task_id: str):
                 "Stage E: group %d complete, task=%s", group_idx, task_id
             )
 
-        # 4. Publish stage "F"
+        # 4. Advance task.status BEFORE publishing so PROCESSING_F shows up
+        # immediately even if the F worker is queued behind other tasks.
+        async with async_session_factory() as advance_session:
+            advance_task = await advance_session.get(Task, tid)
+            if advance_task is not None:
+                advance_task.status = TaskStatus.PROCESSING_F
+                await advance_session.commit()
         await redis.publish_stage(settings.stream_name, task_id, "F")
         logger.info("Stage E complete: task=%s, published stage F", task_id)
 

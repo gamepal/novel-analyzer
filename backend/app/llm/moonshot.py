@@ -1,14 +1,16 @@
 from openai import AsyncOpenAI
 
+from app.config import settings
 from app.llm.adapter import LLMResponse
-
-MOONSHOT_BASE_URL = "https://api.moonshot.cn/v1"
 
 
 class MoonshotAdapter:
-    def __init__(self, model_name: str, api_key: str):
+    def __init__(self, model_name: str, api_key: str, base_url: str | None = None):
         self.model_name = model_name
-        self._client = AsyncOpenAI(api_key=api_key, base_url=MOONSHOT_BASE_URL)
+        self._client = AsyncOpenAI(
+            api_key=api_key,
+            base_url=base_url or settings.moonshot_base_url,
+        )
 
     async def generate(self, system: str, user: str, max_tokens: int) -> LLMResponse:
         response = await self._client.chat.completions.create(

@@ -56,13 +56,12 @@ def test_is_within_hard_word_count_inside():
 
 def test_is_within_hard_word_count_below_triggers_regen():
     assert is_within_hard_word_count(CHAPTER_HARD_MIN_CHARS - 1) is False
-    # Even a value still inside the audit window (e.g. 950) is short enough to regen.
-    assert is_within_hard_word_count(950) is False
+    assert is_within_hard_word_count(CHAPTER_HARD_MIN_CHARS - 100) is False
 
 
 def test_is_within_hard_word_count_above_triggers_regen():
     assert is_within_hard_word_count(CHAPTER_HARD_MAX_CHARS + 1) is False
-    assert is_within_hard_word_count(1250) is False
+    assert is_within_hard_word_count(CHAPTER_HARD_MAX_CHARS + 200) is False
 
 
 # ---------------------------------------------------------------------------

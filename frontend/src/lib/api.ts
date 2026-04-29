@@ -89,7 +89,11 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ prompt, intensity }),
     }),
-  getModelPlans: () => fetchAPI("/admin/model-plans"),
+  getModelPlans: (opts?: { activeOnly?: boolean }) =>
+    fetchAPI(`/admin/model-plans${opts?.activeOnly ? "?active_only=true" : ""}`),
+  // Non-admin endpoint for the task-upload picker. Returns active plans
+  // for any authenticated user (the /admin variant requires admin role).
+  getAvailableModelPlans: () => fetchAPI("/tasks/available-plans"),
   getUsers: () => fetchAPI("/admin/users"),
   createUser: (email: string, password: string, role: string) =>
     fetchAPI("/admin/users", { method: "POST", body: JSON.stringify({ email, password, role }) }),

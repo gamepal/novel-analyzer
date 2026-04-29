@@ -279,15 +279,56 @@ async def handle_stage_c(task_id: str):
             await session.commit()
             logger.info("Stage C started: task=%s", task_id)
 
+        # 2. Hotfix: if GlobalConstant + TaskAnalysis already exist for
+        # this task, skip the LLM work entirely. The previous behaviour
+        # was to DELETE both rows here (as "idempotency on retry"), then
+        # spend ~30s on LLM calls before recreating them — leaving Stage E
+        # readers facing zero rows and hitting NoResultFound. With the
+        # expanded auto-retry coverage and Stage E parallelism this race
+        # turned a latent bug into a fatal one. Skip-on-exists is also
+        # what Stages B/D/E do for their idempotency.
         async with async_session_factory() as session:
-            # 2. Idempotent: delete old global_constants + task_analysis for this task
-            await session.execute(
-                delete(GlobalConstant).where(GlobalConstant.task_id == tid)
+            gc_exists = (await session.execute(
+                select(GlobalConstant.task_id).where(GlobalConstant.task_id == tid)
+            )).first() is not None
+            ta_exists = (await session.execute(
+                select(TaskAnalysis.task_id).where(TaskAnalysis.task_id == tid)
+            )).first() is not None
+
+        if gc_exists and ta_exists:
+            logger.info(
+                "Stage C: task=%s already has global_constants + task_analysis, "
+                "skipping LLM work and publishing stage D",
+                task_id,
             )
-            await session.execute(
-                delete(TaskAnalysis).where(TaskAnalysis.task_id == tid)
+            async with async_session_factory() as advance_session:
+                advance_task = await advance_session.get(Task, tid)
+                if advance_task is not None:
+                    advance_task.status = TaskStatus.PROCESSING_D
+                    await advance_session.commit()
+            await redis.publish_stage(settings.stream_name, task_id, "D")
+            return
+
+        # Partial state: exactly one of GC / TA exists. A previous Stage C
+        # run crashed between the two INSERTs (or a manual_restart wiped
+        # one but not the other). Falling through to the LLM path would
+        # crash on the unique constraint when re-INSERTing whichever side
+        # already exists. Clear the orphan now so the LLM path below can
+        # write both rows atomically as a fresh pair.
+        if gc_exists ^ ta_exists:
+            logger.warning(
+                "Stage C: task=%s has partial state (gc=%s, ta=%s) — clearing "
+                "orphan rows before regenerating",
+                task_id, gc_exists, ta_exists,
             )
-            await session.commit()
+            async with async_session_factory() as cleanup_session:
+                await cleanup_session.execute(
+                    delete(GlobalConstant).where(GlobalConstant.task_id == tid)
+                )
+                await cleanup_session.execute(
+                    delete(TaskAnalysis).where(TaskAnalysis.task_id == tid)
+                )
+                await cleanup_session.commit()
 
         async with async_session_factory() as session:
             # 3. Load all node cards ordered by seq_order
@@ -379,7 +420,13 @@ async def handle_stage_c(task_id: str):
             await session.commit()
             logger.info("Stage C: saved global_constants + task_analysis for task=%s", task_id)
 
-        # 10. Publish stage "D"
+        # 10. Advance task.status BEFORE publishing so the UI doesn't lag
+        # the actual progress while the D message sits in the worker queue.
+        async with async_session_factory() as advance_session:
+            advance_task = await advance_session.get(Task, tid)
+            if advance_task is not None:
+                advance_task.status = TaskStatus.PROCESSING_D
+                await advance_session.commit()
         await redis.publish_stage(settings.stream_name, task_id, "D")
         logger.info("Stage C complete: task=%s, published stage D", task_id)
 

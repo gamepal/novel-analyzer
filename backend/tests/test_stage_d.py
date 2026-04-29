@@ -1,7 +1,25 @@
 """Unit tests for Stage D pure functions: parse_beat_sheet_response."""
 import json
 
-from app.worker.stages.stage_d import parse_beat_sheet_response
+from app.worker.stages.stage_d import _BEAT_SHEET_SYSTEM, parse_beat_sheet_response
+
+
+class TestBeatSheetSystemPrompt:
+    """Guards the prompt-engineering instructions baked into the Stage D
+    system prompt. These are easy to accidentally drop in a refactor and
+    silently weaken chapter-to-chapter continuity."""
+
+    def test_continuity_constraint_present(self):
+        # The衔接硬约束 block tells the model to align input_state with the
+        # caller-supplied 上一章结束状态. Drop it and beat sheets stop
+        # bridging chapters.
+        assert "衔接硬约束" in _BEAT_SHEET_SYSTEM
+        assert "上一章结束状态" in _BEAT_SHEET_SYSTEM
+
+    def test_time_jump_handling_documented(self):
+        # The prompt must explicitly handle the "deliberate time/place jump"
+        # case so the model doesn't pretend continuity it doesn't have.
+        assert "三日后" in _BEAT_SHEET_SYSTEM or "翌日清晨" in _BEAT_SHEET_SYSTEM
 
 
 class TestParseBeatSheetResponse:

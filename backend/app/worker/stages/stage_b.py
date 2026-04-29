@@ -452,7 +452,16 @@ async def handle_stage_b(task_id: str):
                     await fail_session.commit()
                 return
 
-            # 8. Publish next stage "C" to Redis stream
+            # 8. Mark task as advanced to Stage C BEFORE publishing the
+            # stream message. Without this the UI sees "PROCESSING_B" until
+            # a worker dequeues C — which under load can be many minutes,
+            # producing a status that lags the actual progress by a whole
+            # stage. Stage C's entry will set PROCESSING_C again (no-op).
+            async with async_session_factory() as advance_session:
+                advance_task = await advance_session.get(Task, tid)
+                if advance_task is not None:
+                    advance_task.status = TaskStatus.PROCESSING_C
+                    await advance_session.commit()
             await redis.publish_stage(settings.stream_name, task_id, "C")
             logger.info("Stage B complete: task=%s, published stage C", task_id)
 

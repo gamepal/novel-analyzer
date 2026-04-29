@@ -24,6 +24,12 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     deepseek_api_key: str = ""
 
+    # LLM endpoints (override via env). Moonshot operates two independent
+    # tenants — api.moonshot.cn (China) and api.moonshot.ai (international).
+    # API keys are not interchangeable between them, so the base URL must
+    # match the tenant that issued the key.
+    moonshot_base_url: str = "https://api.moonshot.cn/v1"
+
     # Worker
     stream_name: str = "novel:pipeline"
     consumer_group: str = "novel-workers"

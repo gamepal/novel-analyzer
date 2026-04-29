@@ -9,8 +9,17 @@ interface ModelPlan {
   id: string;
   plan_name: string;
   stage_b_primary?: string;
+  stage_b_fallback?: string;
   stage_cd_primary?: string;
+  stage_cd_fallback?: string;
   stage_e_primary?: string;
+  stage_e_fallback?: string;
+  is_active?: boolean;
+  // health_ok joins model_health against this plan's six referenced SKUs:
+  //   true  = every referenced model is health-probe OK
+  //   false = at least one referenced model is unhealthy
+  //   null  = at least one referenced model has not been probed yet
+  health_ok?: boolean | null;
 }
 
 type ItemStatus = "pending" | "uploading" | "ok" | "failed";
@@ -45,15 +54,44 @@ export default function NewTaskPage() {
   const [dragging, setDragging] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  useEffect(() => {
-    api.getModelPlans().then(async (res) => {
-      if (res.ok) {
-        const data = await res.json();
-        const plans: ModelPlan[] = Array.isArray(data) ? data : data.items ?? [];
-        setModelPlans(plans);
-        if (plans.length > 0) setSelectedPlan(plans[0].id);
+  const loadPlans = async () => {
+    try {
+      const res = await api.getAvailableModelPlans();
+      if (!res.ok) {
+        let detail = "";
+        try {
+          const body = await res.json();
+          detail = body?.detail ? `：${body.detail}` : "";
+        } catch {}
+        setError(`无法加载模型方案 (HTTP ${res.status})${detail}。请重试或联系管理员。`);
+        return;
       }
-    });
+      const data = await res.json();
+      const plans: ModelPlan[] = Array.isArray(data)
+        ? data
+        : Array.isArray((data as { items?: unknown })?.items)
+          ? ((data as { items: ModelPlan[] }).items)
+          : [];
+      setModelPlans(plans);
+      if (plans.length > 0) {
+        // Default to the first plan whose model chain is healthy AND
+        // hasn't been admin-deactivated, so submitting immediately can't
+        // accidentally launch on a broken or retired profile.
+        const firstHealthy = plans.find(
+          (p) => p.health_ok === true && p.is_active !== false,
+        );
+        setSelectedPlan((cur) => cur || (firstHealthy ?? plans[0]).id);
+      } else {
+        setError("当前没有可用的模型方案。请联系管理员在「管理 / 模型方案」中创建至少一个方案。");
+      }
+    } catch (err) {
+      setError(`模型方案加载失败：${(err as Error)?.message ?? err}`);
+    }
+  };
+
+  useEffect(() => {
+    void loadPlans();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function addFiles(list: FileList | File[]) {
@@ -321,25 +359,65 @@ export default function NewTaskPage() {
           </div>
           <div className="card-b">
             {modelPlans.length === 0 ? (
-              <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
-                正在加载模型方案…
+              <div style={{ display: "flex", alignItems: "center", gap: 12 }}>
+                <div className="mono" style={{ fontSize: 11, color: "var(--fg-mute)" }}>
+                  {error ? "模型方案未加载" : "正在加载模型方案…"}
+                </div>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => { setError(""); void loadPlans(); }}
+                  style={{ fontSize: 11, padding: "4px 10px" }}
+                >
+                  重新加载
+                </button>
               </div>
             ) : (
               <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(240px, 1fr))", gap: 10 }}>
                 {modelPlans.map((p) => {
                   const selected = selectedPlan === p.id;
+                  const inactive = p.is_active === false;
+                  // 异常 = at least one referenced model is unhealthy.
+                  // null (unprobed) is treated as "available, status pending"
+                  // so freshly-added plans aren't dimmed out before the
+                  // first health sweep runs.
+                  const unhealthy = p.health_ok === false;
+                  const dim = unhealthy;
+                  let badge: { label: string; tone: "danger" | "neutral" } | null = null;
+                  if (unhealthy) badge = { label: "模型异常", tone: "danger" };
+                  else if (inactive) badge = { label: "已停用", tone: "neutral" };
+                  else if (p.health_ok === null) badge = { label: "待检测", tone: "neutral" };
+                  const tooltip = unhealthy
+                    ? "此方案引用的模型当前健康检查未通过，不建议使用"
+                    : inactive
+                      ? "此方案已被管理员停用"
+                      : p.health_ok === null
+                        ? "尚未完成健康检测"
+                        : undefined;
+                  // Highlight = healthy AND active (the recommended set).
+                  const highlight = p.health_ok === true && !inactive;
                   return (
                     <div
                       key={p.id}
                       onClick={() => setSelectedPlan(p.id)}
+                      title={tooltip}
                       style={{
                         padding: 12,
-                        border: `1px solid ${selected ? "color-mix(in oklch, var(--accent) 50%, transparent)" : "var(--line)"}`,
+                        border: `1px solid ${
+                          selected
+                            ? "color-mix(in oklch, var(--accent) 50%, transparent)"
+                            : highlight
+                              ? "color-mix(in oklch, var(--accent) 25%, var(--line))"
+                              : "var(--line)"
+                        }`,
                         borderRadius: 5,
                         background: selected
                           ? "color-mix(in oklch, var(--accent) 5%, var(--bg))"
-                          : "var(--bg)",
+                          : highlight
+                            ? "color-mix(in oklch, var(--accent) 2%, var(--bg))"
+                            : "var(--bg)",
                         cursor: "pointer",
+                        opacity: dim ? 0.45 : 1,
                       }}
                     >
                       <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
@@ -353,7 +431,22 @@ export default function NewTaskPage() {
                             flexShrink: 0,
                           }}
                         />
-                        <strong style={{ fontSize: 13 }}>{p.plan_name}</strong>
+                        <strong style={{ fontSize: 13, flex: 1 }}>{p.plan_name}</strong>
+                        {badge && (
+                          <span
+                            className="pill"
+                            style={{
+                              fontSize: 10,
+                              padding: "1px 6px",
+                              border: `1px solid ${badge.tone === "danger" ? "var(--danger)" : "var(--line)"}`,
+                              color: badge.tone === "danger" ? "var(--danger)" : "var(--fg-mute)",
+                              background: "transparent",
+                              flexShrink: 0,
+                            }}
+                          >
+                            {badge.label}
+                          </span>
+                        )}
                       </div>
                       {(p.stage_b_primary || p.stage_cd_primary || p.stage_e_primary) && (
                         <dl className="kv" style={{ marginTop: 10 }}>
