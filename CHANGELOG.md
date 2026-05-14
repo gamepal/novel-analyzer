@@ -12,6 +12,27 @@
 
 ---
 
+## [v0.4.3] — 2026-05-14
+
+主题:**出厂重置 · 单一方案 DS-Pro 策划 + Kimi-K2.6 扩写**
+
+### 新增
+- **`backend/scripts/factory_reset.sql`**:按 FK 依赖逆序 TRUNCATE 10 张表(token_logs / chapter_versions / beat_sheets / node_cards / global_constants / task_analyses / tasks / model_plans / slice_units / model_health),保留 users / api_credentials / audit_logs / alembic_version。
+- **`backend/scripts/seed_model_plans_kimi_ds_only.sql`**:幂等 INSERT 唯一方案 `DS-Pro 策划 · Kimi-K2.6 扩写`,B/CD 主力 `deepseek-v4-pro`、E 主力 `kimi-k2.6`,两者互兜底。
+- **`backend/scripts/factory_reset.sh`**:交互式包装脚本,强制 pg_dump 备份 → 应用 SQL → 清 Redis stream → 删 uploads/*.txt → seed。备份写入 `./backups/factory_reset_pre_<UTC>.sql.gz`。
+- **`backend/tests/test_factory_reset_sql.py`**:SQL 语义单测,覆盖 TRUNCATE 表清单 vs 保留表清单。
+
+### 运维
+- **执行重置**:`bash backend/scripts/factory_reset.sh`(交互,需输入 RESET 确认)。
+- **回滚单一方案**(折扣到期后):`UPDATE model_plans SET is_active=false WHERE plan_name='DS-Pro 策划 · Kimi-K2.6 扩写';`
+- **从备份恢复**:`gunzip < backups/factory_reset_pre_<UTC>.sql.gz | docker compose exec -T postgres psql -U novel -d novel_analyzer`
+
+### 风险记录
+- Kimi K2.6 在 Stage E 的实际 regen 率未实测,需首周每日跑 `stage_e_regen_monitor.sql` 监控。
+- DS 75% 折扣到 2026/05/31 15:59 UTC,过期后单任务成本涨 ~70%。
+
+---
+
 ## [v0.4.2] — 2026-05-14
 
 主题：**限时方案上线 · DS-V4-Pro 75% 折扣窗口 · Kimi-K2.6 扩写**
