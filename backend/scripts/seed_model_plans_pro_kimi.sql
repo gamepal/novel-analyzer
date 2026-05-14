@@ -12,6 +12,14 @@
 --   WHERE plan_name='Pro 策划 · 限时 DS-Pro / Kimi-K2.6 扩写';
 --
 -- 幂等:WHERE NOT EXISTS 跳过已存在行,可重复执行。
+--
+-- 注意:回滚 SQL 通过 plan_name 定位行,而 model_plans.plan_name 当前
+-- **没有 UNIQUE 约束**(见 backend/app/models/model_plan.py)。本文件
+-- 的 WHERE NOT EXISTS 阻止了本脚本造成的重复插入,但如果同名行被其
+-- 它途径(例如手动 SQL 或并行迁移)写入,UPDATE 会一并 deactivate
+-- 所有匹配行。当前所有 ModelPlan 行均来自 seed_model_plans*.sql,
+-- 该风险为零;但若后续允许程序化创建方案,应同步给 plan_name 加
+-- UNIQUE 约束的 Alembic 迁移。
 
 INSERT INTO model_plans (
     id, plan_name,

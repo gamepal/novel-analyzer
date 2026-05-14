@@ -103,7 +103,6 @@ def test_provider_for_model_kimi():
     key。Kimi K2 系列必须解析为 'moonshot',这样 _env_api_key 会取到
     settings.moonshot_api_key。"""
     from app.worker.stages.stage_b import _provider_for_model, _env_api_key
-    from app.config import settings
 
     assert _provider_for_model("kimi-k2.6") == "moonshot"
     # 确认 provider 字符串能在 _env_api_key 中命中 moonshot key 分支
