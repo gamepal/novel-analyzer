@@ -64,3 +64,13 @@ def test_stage_d_beat_sheet_system_contains_rubric_and_focus():
     assert STAGE_D_FOCUS in stage_d._BEAT_SHEET_SYSTEM
     # Preserve original craft instruction
     assert "衔接硬约束" in stage_d._BEAT_SHEET_SYSTEM
+
+
+def test_stage_e_chapter_system_contains_rubric_and_focus():
+    from app.worker.stages import stage_e
+
+    assert QUALITY_RUBRIC in stage_e._CHAPTER_SYSTEM
+    assert STAGE_E_FOCUS in stage_e._CHAPTER_SYSTEM
+    # Preserve inline craft instructions
+    assert "章尾钩子" in stage_e._CHAPTER_SYSTEM
+    assert "四要素" in stage_e._CHAPTER_SYSTEM

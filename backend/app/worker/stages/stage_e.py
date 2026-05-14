@@ -20,6 +20,8 @@ from app.db import async_session_factory
 from app.infra.redis_client import RedisClient
 from app.infra.retry import retry_with_backoff
 from app.llm.adapter import create_adapter
+from app.prompts.quality_rubric import QUALITY_RUBRIC
+from app.prompts.stage_focus import STAGE_E_FOCUS
 from app.models.beat_sheet import BeatSheet
 from app.models.chapter_version import ChapterVersion
 from app.models.enums import TaskStatus, Tier, TokenLogStage
@@ -60,6 +62,8 @@ _STAGE_E_CHAPTER_CONCURRENCY = 5
 _STAGE_E_HEARTBEAT_SEC = 120
 
 _CHAPTER_SYSTEM = (
+    f"{QUALITY_RUBRIC}\n\n"
+    f"## 本 stage 焦点\n{STAGE_E_FOCUS}\n\n"
     "你是小说大纲写作专家。根据提供的Beat Sheet和素材，撰写本章梗概。\n"
     "\n"
     "【核心红线 — 违反任何一条即为失败】\n"
