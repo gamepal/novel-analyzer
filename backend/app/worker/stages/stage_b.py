@@ -46,7 +46,7 @@ def _provider_for_model(model_name: str) -> str:
         return "anthropic"
     if model_name.startswith("gemini"):
         return "gemini"
-    if model_name.startswith("moonshot"):
+    if model_name.startswith("moonshot") or model_name.startswith("kimi"):
         return "moonshot"
     if model_name.startswith("deepseek"):
         return "deepseek"

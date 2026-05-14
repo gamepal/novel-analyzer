@@ -96,3 +96,16 @@ async def test_gemini_adapter():
     assert isinstance(config, genai.types.GenerateContentConfig)
     assert config.system_instruction == "be helpful"
     assert config.max_output_tokens == 200
+
+
+def test_provider_for_model_kimi():
+    """Stage B / dispatcher 通过 _provider_for_model 决定使用哪个 API
+    key。Kimi K2 系列必须解析为 'moonshot',这样 _env_api_key 会取到
+    settings.moonshot_api_key。"""
+    from app.worker.stages.stage_b import _provider_for_model, _env_api_key
+    from app.config import settings
+
+    assert _provider_for_model("kimi-k2.6") == "moonshot"
+    # 确认 provider 字符串能在 _env_api_key 中命中 moonshot key 分支
+    # —— 不验证 key 真值(测试环境 settings 里可能是空串),只验证不抛错。
+    _env_api_key("moonshot")
