@@ -28,6 +28,8 @@ from app.models.node_card import NodeCard
 from app.models.task import Task
 from app.models.task_analysis import TaskAnalysis
 from app.models.token_log import TokenLog
+from app.prompts.quality_rubric import QUALITY_RUBRIC
+from app.prompts.stage_focus import STAGE_C_FOCUS
 from app.worker.failure import mark_task_failed
 from app.worker.stages.stage_b import _get_api_key
 
@@ -53,22 +55,94 @@ def _strip_code_block(text: str) -> str:
     return text
 
 
+def _bound_char_whitelist(entries: list) -> list:
+    """Defensive bounds on char_whitelist entries. JSONB has no length cap
+    so the DB can't help, but the list re-injects into every Stage E
+    prompt × 60 chapters × N tasks — runaway names/traits silently bloat
+    every chapter call. Caps:
+      * name 12 chars  (Chinese names ≤ 4 chars + alias parens at most)
+      * gender 4 chars (男/女/不明 + buffer)
+      * role 6 chars   (主角/配角/反派/路人/...)
+      * trait 50 chars (12–25 prompt budget × 2 buffer)
+      * aliases: max 5 entries × 12 chars each
+    Bad shapes (non-dict, missing name) are dropped entirely."""
+    bounded: list[dict] = []
+    for entry in entries or []:
+        if isinstance(entry, str):
+            # Older shape — keep as bounded string.
+            bounded.append({"name": entry[:12]})
+            continue
+        if not isinstance(entry, dict):
+            continue
+        name = (entry.get("name") or "").strip()[:12]
+        if not name:
+            continue
+        new_entry: dict = {"name": name}
+        if entry.get("gender"):
+            new_entry["gender"] = str(entry["gender"]).strip()[:4]
+        if entry.get("role"):
+            new_entry["role"] = str(entry["role"]).strip()[:6]
+        if entry.get("trait"):
+            new_entry["trait"] = str(entry["trait"]).strip()[:50]
+        aliases = entry.get("aliases") or []
+        if isinstance(aliases, list):
+            new_entry["aliases"] = [
+                str(a).strip()[:12] for a in aliases[:5] if a
+            ]
+        bounded.append(new_entry)
+    return bounded[:30]  # cap total cast size — beyond 30 named characters
+                          # the prompt is too noisy regardless
+
+
+def _bound_string_list(entries: list, max_items: int, max_each: int) -> list:
+    """Generic bound for power_keywords / villain_summary / world_settings /
+    name_blacklist — JSONB string lists that get loaded into prompts."""
+    out: list[str] = []
+    for e in entries or []:
+        if isinstance(e, dict):
+            # If LLM emitted dict instead of string, take a "name"/"text"
+            # field if present, else stringify.
+            s = e.get("name") or e.get("text") or json.dumps(e, ensure_ascii=False)
+        else:
+            s = str(e)
+        s = s.strip()[:max_each]
+        if s:
+            out.append(s)
+        if len(out) >= max_items:
+            break
+    return out
+
+
 def parse_global_constants(raw: str) -> dict:
     """Parse LLM output into global-constants dict.
 
     On success: returns dict with char_whitelist, power_keywords,
     villain_summary, world_settings, name_blacklist.
     On failure: returns dict with empty lists for all five fields.
+
+    All fields are defensively bounded so that downstream Stage E prompt
+    construction (which re-injects char_whitelist every chapter) cannot
+    blow up token usage if the LLM produced runaway entries.
     """
     text = _strip_code_block(raw)
     try:
         data = json.loads(text)
         return {
-            "char_whitelist": data.get("char_whitelist", []),
-            "power_keywords": data.get("power_keywords", []),
-            "villain_summary": data.get("villain_summary", []),
-            "world_settings": data.get("world_settings", []),
-            "name_blacklist": data.get("name_blacklist", []),
+            "char_whitelist": _bound_char_whitelist(
+                data.get("char_whitelist", [])
+            ),
+            "power_keywords": _bound_string_list(
+                data.get("power_keywords", []), max_items=20, max_each=30
+            ),
+            "villain_summary": _bound_string_list(
+                data.get("villain_summary", []), max_items=10, max_each=200
+            ),
+            "world_settings": _bound_string_list(
+                data.get("world_settings", []), max_items=15, max_each=150
+            ),
+            "name_blacklist": _bound_string_list(
+                data.get("name_blacklist", []), max_items=30, max_each=12
+            ),
         }
     except (json.JSONDecodeError, AttributeError):
         logger.warning("parse_global_constants: JSON decode failed, using empty fallback")
@@ -146,11 +220,16 @@ def parse_task_analysis(raw: str) -> dict:
 # ---------------------------------------------------------------------------
 
 _GLOBAL_CONSTANTS_SYSTEM = (
+    f"{QUALITY_RUBRIC}\n\n"
+    f"## 本 stage 焦点\n{STAGE_C_FOCUS}\n\n"
     "你是专业的小说分析助手。根据提供的小说节点卡片内容，"
     "提取全局常量信息，以JSON格式输出，包含以下字段：\n"
     '- char_whitelist: 主要人物列表（数组），每个元素格式为 '
-    '{"name":"人名","aliases":["别称"],"gender":"男/女"}，'
-    "必须准确标注每个人物的性别\n"
+    '{"name":"人名","aliases":["别称"],"gender":"男/女",'
+    '"role":"主角/配角/反派","trait":"该角色的辨识标记，用 12–25 字描述其口头禅、'
+    '肢体习惯、看世界的偏好镜头或独特立场，以便后续章节保持一致"}。'
+    "role 与 trait 字段必须填写，不得留空 —— 它们是后续章节生成时维持人物连贯感与"
+    "差异化的关键线索。同一 trait 描述不得重复套用到两个不同人物。\n"
     "- power_keywords: 力量体系关键词（数组）\n"
     "- villain_summary: 反派角色简介（数组）\n"
     "- world_settings: 世界观设定要点（数组）\n"
@@ -159,6 +238,8 @@ _GLOBAL_CONSTANTS_SYSTEM = (
 )
 
 _TASK_ANALYSIS_SYSTEM = (
+    f"{QUALITY_RUBRIC}\n\n"
+    f"## 本 stage 焦点\n{STAGE_C_FOCUS}\n\n"
     "你是专业的小说分析助手。根据提供的小说节点卡片内容，"
     "进行深度分析，以JSON格式输出，包含以下字段：\n"
     "- style_analysis: 写作风格分析（400-800字），"

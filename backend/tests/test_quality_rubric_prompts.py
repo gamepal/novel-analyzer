@@ -37,3 +37,21 @@ def test_stage_b_system_contains_rubric_and_focus():
     assert STAGE_B_FOCUS in stage_b._STAGE_B_SYSTEM
     # Original instruction must be preserved
     assert "你是专业的小说分析助手" in stage_b._STAGE_B_SYSTEM
+
+
+def test_stage_c_global_constants_system_contains_rubric_and_focus():
+    from app.worker.stages import stage_c
+
+    assert QUALITY_RUBRIC in stage_c._GLOBAL_CONSTANTS_SYSTEM
+    assert STAGE_C_FOCUS in stage_c._GLOBAL_CONSTANTS_SYSTEM
+    # Preserve original schema instruction
+    assert "char_whitelist" in stage_c._GLOBAL_CONSTANTS_SYSTEM
+
+
+def test_stage_c_task_analysis_system_contains_rubric_and_focus():
+    from app.worker.stages import stage_c
+
+    assert QUALITY_RUBRIC in stage_c._TASK_ANALYSIS_SYSTEM
+    assert STAGE_C_FOCUS in stage_c._TASK_ANALYSIS_SYSTEM
+    # Preserve original schema instruction
+    assert "style_analysis" in stage_c._TASK_ANALYSIS_SYSTEM
