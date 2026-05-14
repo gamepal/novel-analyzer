@@ -12,6 +12,20 @@
 
 ---
 
+## [v0.4.2] — 2026-05-14
+
+主题：**限时方案上线 · DS-V4-Pro 75% 折扣窗口 · Kimi-K2.6 扩写**
+
+### 新增
+- **新 ModelPlan `Pro 策划 · 限时 DS-Pro / Kimi-K2.6 扩写`**:Stage B + CD 主力 `deepseek-v4-pro`(吃 75% 折扣),Stage E 主力 `kimi-k2.6`(避开 DS-V4 在 Stage E 长度硬约束上 ~131% 的 regen 税),三段 fallback 统一为 `moonshot-v1-128k`。
+- **`kimi-*` 前缀路由**:`app/llm/adapter.py` 的 `_PROVIDER_MAP` 与 `app/worker/stages/stage_b.py` 的 `_provider_for_model` 同步识别 `kimi` 前缀,路由到 Moonshot adapter(同 endpoint、同 key、同 base URL,无需新 adapter 类)。
+- **新种子文件 `backend/scripts/seed_model_plans_pro_kimi.sql`**:幂等 INSERT,可重复执行。
+
+### 运维
+- **折扣窗口结束时回滚**:执行 `UPDATE model_plans SET is_active=false WHERE plan_name='Pro 策划 · 限时 DS-Pro / Kimi-K2.6 扩写';` 即可下架,代码改动可永久保留(`kimi` 前缀路由对其它未来方案仍有效)。
+
+---
+
 ## [v0.3.0] — 2026-04-29
 
 主题：**多模型路由 · 自动重试 · 单会话登录**
