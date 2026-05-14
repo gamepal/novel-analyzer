@@ -55,3 +55,12 @@ def test_stage_c_task_analysis_system_contains_rubric_and_focus():
     assert STAGE_C_FOCUS in stage_c._TASK_ANALYSIS_SYSTEM
     # Preserve original schema instruction
     assert "style_analysis" in stage_c._TASK_ANALYSIS_SYSTEM
+
+
+def test_stage_d_beat_sheet_system_contains_rubric_and_focus():
+    from app.worker.stages import stage_d
+
+    assert QUALITY_RUBRIC in stage_d._BEAT_SHEET_SYSTEM
+    assert STAGE_D_FOCUS in stage_d._BEAT_SHEET_SYSTEM
+    # Preserve original craft instruction
+    assert "衔接硬约束" in stage_d._BEAT_SHEET_SYSTEM

@@ -23,6 +23,8 @@ from app.models.model_plan import ModelPlan
 from app.models.node_card import NodeCard
 from app.models.task import Task
 from app.models.token_log import TokenLog
+from app.prompts.quality_rubric import QUALITY_RUBRIC
+from app.prompts.stage_focus import STAGE_D_FOCUS
 from app.services.allocator import allocate_chapters
 from app.services.validator import check_consistency
 from app.worker.failure import mark_task_failed
@@ -87,6 +89,8 @@ def parse_beat_sheet_response(raw: str) -> dict:
 # ---------------------------------------------------------------------------
 
 _BEAT_SHEET_SYSTEM = (
+    f"{QUALITY_RUBRIC}\n\n"
+    f"## 本 stage 焦点\n{STAGE_D_FOCUS}\n\n"
     "你是专业的小说结构规划助手。根据提供的节点卡片内容，"
     "为指定章节生成章节大纲，以JSON格式输出，包含以下字段：\n"
     "- title: 章节标题（10-20字，必须唯一，不得与已有章节标题重复）\n"
