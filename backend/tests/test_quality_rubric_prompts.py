@@ -27,3 +27,13 @@ def test_each_stage_focus_is_distinct():
     """Each stage's focus line must be unique — they pin different tiers."""
     focuses = {STAGE_B_FOCUS, STAGE_C_FOCUS, STAGE_D_FOCUS, STAGE_E_FOCUS}
     assert len(focuses) == 4
+
+
+def test_stage_b_system_contains_rubric_and_focus():
+    """Stage B's module-level system prompt must contain rubric and focus."""
+    from app.worker.stages import stage_b
+
+    assert QUALITY_RUBRIC in stage_b._STAGE_B_SYSTEM
+    assert STAGE_B_FOCUS in stage_b._STAGE_B_SYSTEM
+    # Original instruction must be preserved
+    assert "你是专业的小说分析助手" in stage_b._STAGE_B_SYSTEM

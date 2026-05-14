@@ -27,8 +27,16 @@ from app.models.task import Task
 from app.models.token_log import TokenLog
 from app.services.slicer import slice_text
 from app.worker.failure import mark_task_failed
+from app.prompts.quality_rubric import QUALITY_RUBRIC
+from app.prompts.stage_focus import STAGE_B_FOCUS
 
 logger = logging.getLogger(__name__)
+
+_STAGE_B_SYSTEM = (
+    f"{QUALITY_RUBRIC}\n\n"
+    f"## 本 stage 焦点\n{STAGE_B_FOCUS}\n\n"
+    "你是专业的小说分析助手，请按照用户要求输出JSON。"
+)
 
 _MAX_CONCURRENT = 10
 _NODE_CARD_FIELDS = ("event_main", "char_changes", "stage_end", "char_list")
@@ -189,7 +197,7 @@ async def _call_llm(
     api_key = await _get_api_key(model_name)
     adapter = create_adapter(model_name, api_key)
 
-    system_prompt = "你是专业的小说分析助手，请按照用户要求输出JSON。"
+    system_prompt = _STAGE_B_SYSTEM
     estimated_input = len(prompt) // 4  # rough token estimate
 
     async def _call():
