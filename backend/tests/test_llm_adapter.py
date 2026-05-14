@@ -51,3 +51,14 @@ def test_create_adapter_unknown_raises():
 
     with pytest.raises(ValueError, match="Unknown model"):
         create_adapter(model_name="gpt-4o", api_key="test-key")
+
+
+def test_create_adapter_kimi():
+    """Kimi K2 系列(model_id 以 'kimi' 开头)应路由到 MoonshotAdapter —
+    Kimi 与 Moonshot 共用 OpenAI 兼容接口、API key、base URL。"""
+    from app.llm.adapter import create_adapter
+    from app.llm.moonshot import MoonshotAdapter
+
+    adapter = create_adapter(model_name="kimi-k2.6", api_key="test-key")
+    assert isinstance(adapter, MoonshotAdapter)
+    assert adapter.__class__.__name__ == "MoonshotAdapter"

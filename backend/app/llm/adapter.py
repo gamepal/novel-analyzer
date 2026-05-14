@@ -17,9 +17,10 @@ class LLMAdapter(Protocol):
 
 
 _PROVIDER_MAP = {
-    "claude": "anthropic",
+    "claude":   "anthropic",
     "moonshot": "moonshot",
-    "gemini": "gemini",
+    "kimi":     "moonshot",
+    "gemini":   "gemini",
     "deepseek": "deepseek",
 }
 
