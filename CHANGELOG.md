@@ -12,6 +12,22 @@
 
 ---
 
+## 2026-05-15 — 字数约束调整(单章 1100-2500 / 全本 70k-150k)
+
+- 单章硬窗口由 900-2000 调整为 **1100-2500**,目标字数由 1100 提升到 **1800**
+  (60 × 1800 = 108k,稳落 70k-150k 全本窗口中央)。
+- Stage F 新增 Step 3.5:全本字数审计,total ∉ [70k, 150k] 时在末章
+  `flag_reason` 挂 `novel_too_short` / `novel_too_long`,经现有降级通路触发
+  `DONE_DEGRADED`,**不阻断下载**。
+- 两个新 flag 加入 `NON_BREAKER_FLAGS`,不参与 31 章熔断。
+- Stage E / validator 字数常量由新增 `test_stage_e_constants_match_validator`
+  强制双向锁定。
+- 与 PRD P1/P2 兼容,无 schema 变更,可一键 `git revert`。
+- spec: `docs/superpowers/specs/2026-05-15-word-count-rules-design.md`
+- plan: `docs/superpowers/plans/2026-05-15-word-count-rules.md`
+
+---
+
 ## 2026-05-14 — 90 分质量约束 · prompt 注入(部分)
 
 - 新增 `backend/app/prompts/` 单源包,把《小说质量四档评级》(60/70/80/90)
