@@ -12,6 +12,20 @@
 
 ---
 
+## 2026-05-15 — 修复 Stage D beat-sheet 字段超长崩溃
+
+- `parse_beat_sheet_response` 新增 `_bound_beat_field`,把 title/goal/
+  input_state/output_state 截断到 `BeatSheet` 列上限(60/100/150/150),
+  超限时 `logger.warning` 留痕。
+- 根除间歇性 `StringDataRightTruncationError`:啰嗦模型(DS-V4-Pro)
+  某章某字段超列宽时,旧逻辑在 `BeatSheet` INSERT 处崩溃,逃逸到
+  consumer 安全网 → FAILED + auto-retry,靠 LLM 非确定性偶尔自愈,
+  浪费整轮重试。现在与 LLM 啰嗦程度无关地永不触发。
+- 静默截断(PRD P1 优先于 P2),无 schema 变更,镜像 Stage C
+  `parse_global_constants` 自兜底模式。
+- spec: `docs/superpowers/specs/2026-05-15-stage-d-field-bounding-design.md`
+- plan: `docs/superpowers/plans/2026-05-15-stage-d-field-bounding.md`
+
 ## 2026-05-15 — 字数约束调整(单章 1100-2500 / 全本 70k-150k)
 
 - 单章硬窗口由 900-2000 调整为 **1100-2500**,目标字数由 1100 提升到 **1800**
