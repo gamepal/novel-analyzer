@@ -61,3 +61,34 @@ def test_done_degraded_multiple_triggers():
     ncs = [{"quality": "degraded"}] * 60
     bss = [{"consistency_flag": True}] * 60
     assert determine_terminal_status(chs, ncs, bss) == "DONE_DEGRADED"
+
+
+def test_terminal_status_novel_too_short_via_last_chapter_flag():
+    """末章挂 novel_too_short → DONE_DEGRADED(走现有 flag_reason 通路)。"""
+    chapters = [
+        {"chapter": i, "flag_reason": [], "word_count": 1100, "status": "active"}
+        for i in range(1, 60)
+    ] + [
+        {"chapter": 60, "flag_reason": ["novel_too_short"], "word_count": 1100, "status": "flagged"},
+    ]
+    assert determine_terminal_status(chapters, [], []) == "DONE_DEGRADED"
+
+
+def test_terminal_status_novel_too_long_via_last_chapter_flag():
+    """末章挂 novel_too_long → DONE_DEGRADED。"""
+    chapters = [
+        {"chapter": i, "flag_reason": [], "word_count": 2500, "status": "active"}
+        for i in range(1, 60)
+    ] + [
+        {"chapter": 60, "flag_reason": ["novel_too_long"], "word_count": 2500, "status": "flagged"},
+    ]
+    assert determine_terminal_status(chapters, [], []) == "DONE_DEGRADED"
+
+
+def test_terminal_status_clean_novel_in_range():
+    """每章 1800 字、60 章 = 108k,无任何 flag → DONE。"""
+    chapters = [
+        {"chapter": i, "flag_reason": [], "word_count": 1800, "status": "active"}
+        for i in range(1, 61)
+    ]
+    assert determine_terminal_status(chapters, [], []) == "DONE"

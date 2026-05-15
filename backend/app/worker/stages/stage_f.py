@@ -18,6 +18,7 @@ from app.models.chapter_version import ChapterVersion
 from app.models.enums import TaskStatus
 from app.models.node_card import NodeCard
 from app.models.task import Task
+from app.services.validator import check_novel_word_count
 
 logger = logging.getLogger(__name__)
 
@@ -165,6 +166,45 @@ async def _run_stage_f(task_id: str, tid: uuid.UUID) -> None:
                 "Stage F: backfilled chapter %d, task=%s",
                 cv.chapter, task_id,
             )
+
+    # 3.5. Novel-level word count audit (post-backfill, pre-terminal).
+    # Backfill must run first so any node_card_fill backfills are
+    # included in the total. Audit flags attach to chapter 60's
+    # flag_reason — the existing degrade logic in
+    # determine_terminal_status will pick them up without a schema change.
+    async with async_session_factory() as session:
+        cv_result = await session.execute(
+            select(ChapterVersion).where(
+                ChapterVersion.task_id == tid,
+                ChapterVersion.is_active == True,
+            )
+        )
+        post_backfill_chapters = list(cv_result.scalars().all())
+
+    total_chars = sum(cv.word_count for cv in post_backfill_chapters)
+    novel_flags = check_novel_word_count(total_chars)
+    if novel_flags:
+        last_chapter = next(
+            (cv for cv in post_backfill_chapters if cv.chapter == _TOTAL_CHAPTERS),
+            None,
+        )
+        if last_chapter is not None:
+            async with async_session_factory() as save_session:
+                cv_obj: ChapterVersion = await save_session.get(
+                    ChapterVersion, last_chapter.id,
+                )
+                if cv_obj is not None:
+                    current = list(cv_obj.flag_reason or [])
+                    for flag in novel_flags:
+                        if flag not in current:  # idempotent on Stage F re-runs
+                            current.append(flag)
+                    cv_obj.flag_reason = current
+                    await save_session.commit()
+
+        logger.info(
+            "Stage F: novel word-count audit task=%s total=%d flags=%s",
+            task_id, total_chars, novel_flags,
+        )
 
     # 4. Reload active chapters, node cards, beat sheets for final determination
     async with async_session_factory() as session:
