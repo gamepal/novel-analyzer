@@ -25,10 +25,10 @@ from app.models.node_card import NodeCard
 from app.models.slice_unit import SliceUnit
 from app.models.task import Task
 from app.models.token_log import TokenLog
-from app.services.slicer import slice_text
-from app.worker.failure import mark_task_failed
 from app.prompts.quality_rubric import QUALITY_RUBRIC
 from app.prompts.stage_focus import STAGE_B_FOCUS
+from app.services.slicer import slice_text
+from app.worker.failure import mark_task_failed
 
 logger = logging.getLogger(__name__)
 
