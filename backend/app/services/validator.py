@@ -10,11 +10,34 @@ from app.models.enums import Tier
 # the old 1000–1200 / 900–1300 split so reasonable outputs aren't flagged
 # and Stage E doesn't waste tokens regenerating chapters that are already
 # narratively complete.
-CHAPTER_TARGET_CHARS = 1100
-CHAPTER_HARD_MIN_CHARS = 900
-CHAPTER_HARD_MAX_CHARS = 2000
-CHAPTER_MIN_CHARS = 900
-CHAPTER_MAX_CHARS = 2000
+CHAPTER_TARGET_CHARS = 1800
+CHAPTER_HARD_MIN_CHARS = 1100
+CHAPTER_HARD_MAX_CHARS = 2500
+CHAPTER_MIN_CHARS = 1100
+CHAPTER_MAX_CHARS = 2500
+
+
+# Novel-level word count audit. Sum of all 60 chapters' word_count
+# falls outside [NOVEL_MIN_CHARS, NOVEL_MAX_CHARS] → flag the last
+# chapter so determine_terminal_status downgrades to DONE_DEGRADED.
+# Lower bound: 60 × CHAPTER_HARD_MIN_CHARS = 66_000 < 70_000 — tasks
+# whose chapters all hug the floor will get flagged.
+NOVEL_MIN_CHARS = 70_000
+NOVEL_MAX_CHARS = 150_000
+
+
+def check_novel_word_count(total_chars: int) -> list[str]:
+    """Return flag list for novel-level word count audit.
+
+    Mirrors check_word_count's contract: empty list = no flag.
+    Currently emits at most one of ``novel_too_short`` / ``novel_too_long``.
+    """
+    if total_chars < NOVEL_MIN_CHARS:
+        return ["novel_too_short"]
+    if total_chars > NOVEL_MAX_CHARS:
+        return ["novel_too_long"]
+    return []
+
 
 CIRCUIT_BREAKER_LIMIT = 31
 
@@ -148,4 +171,24 @@ def check_circuit_breaker(flagged_count: int) -> bool:
 # counted toward the circuit breaker. `new_character` is a discovery signal —
 # Stage E's auto-promote pathway merges recurring names into the whitelist
 # and re-validates flagged chapters, so these are self-healing.
-NON_BREAKER_FLAGS: frozenset[str] = frozenset({"new_character"})
+NON_BREAKER_FLAGS: frozenset[str] = frozenset(
+    {
+        "new_character",
+        # Length-window deviation. Demoted from breaker-counting per
+        # 2026-04-30 incident analysis: 5 consecutive tasks all hit the
+        # circuit breaker because the chosen model (DS-V4-Pro) consistently
+        # writes 2200+ char chapters against a 2000-char ceiling. Each
+        # chapter's prose was still readable and narratively complete; the
+        # only defect was the length window. Treating word_count as a
+        # quality-fatal flag means a single chatty model can kill a
+        # 60-chapter run, even though the model selection is the actual
+        # root cause (handled separately by the active_only validator).
+        "word_count",
+        # Novel-level word count flags — both attached to chapter 60 by
+        # Stage F. Same rationale as word_count: total length is a model /
+        # genre artifact, not a structural failure. Should not trip the
+        # 31-chapter breaker.
+        "novel_too_short",
+        "novel_too_long",
+    }
+)

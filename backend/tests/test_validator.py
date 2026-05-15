@@ -178,3 +178,35 @@ def test_check_circuit_breaker_above_limit():
 
 def test_check_circuit_breaker_zero():
     assert check_circuit_breaker(0) is False
+
+
+def test_chapter_constants_match_new_window():
+    """锁定 1100-2500 / target 1800,防回退。"""
+    from app.services import validator as v
+    assert v.CHAPTER_TARGET_CHARS == 1800
+    assert v.CHAPTER_HARD_MIN_CHARS == 1100
+    assert v.CHAPTER_HARD_MAX_CHARS == 2500
+    assert v.CHAPTER_MIN_CHARS == v.CHAPTER_HARD_MIN_CHARS
+    assert v.CHAPTER_MAX_CHARS == v.CHAPTER_HARD_MAX_CHARS
+
+
+def test_check_novel_word_count_boundaries():
+    """边界值(闭区间)与正向/负向各一例。"""
+    from app.services.validator import (
+        check_novel_word_count, NOVEL_MIN_CHARS, NOVEL_MAX_CHARS,
+    )
+    # 边界:恰好等于上下限 → 不 flag
+    assert check_novel_word_count(NOVEL_MIN_CHARS) == []
+    assert check_novel_word_count(NOVEL_MAX_CHARS) == []
+    # 越界一字 → flag
+    assert check_novel_word_count(NOVEL_MIN_CHARS - 1) == ["novel_too_short"]
+    assert check_novel_word_count(NOVEL_MAX_CHARS + 1) == ["novel_too_long"]
+    # 中位
+    assert check_novel_word_count(108_000) == []
+
+
+def test_novel_flags_not_in_breaker_set():
+    """novel_* flags 必须在 NON_BREAKER_FLAGS 内。"""
+    from app.services.validator import NON_BREAKER_FLAGS
+    assert "novel_too_short" in NON_BREAKER_FLAGS
+    assert "novel_too_long" in NON_BREAKER_FLAGS
