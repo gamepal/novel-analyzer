@@ -5,11 +5,11 @@ import re
 from app.models.enums import Tier
 
 # Per-chapter length policy (Chinese chars).
-# Single window 900–2000 (target 1100): Stage E uses it for both the
-# regeneration gate and the post-persistence flagging check. Widened from
-# the old 1000–1200 / 900–1300 split so reasonable outputs aren't flagged
-# and Stage E doesn't waste tokens regenerating chapters that are already
-# narratively complete.
+# Single window 1100–2500 (target 1800): Stage E uses it for both the
+# regeneration gate and the post-persistence flagging check. Widened
+# from the prior 900–2000 (target 1100) to reduce floor-hugging output
+# (which dragged novel totals below the new 70k floor) and to give more
+# room for narratively rich chapters.
 CHAPTER_TARGET_CHARS = 1800
 CHAPTER_HARD_MIN_CHARS = 1100
 CHAPTER_HARD_MAX_CHARS = 2500
@@ -54,7 +54,8 @@ def check_word_count(word_count: int, tier: Tier) -> list[str]:  # noqa: ARG001
 
 
 def is_within_hard_word_count(word_count: int) -> bool:
-    """True iff word_count is inside the hard generation window [900, 2000]."""
+    """True iff word_count is inside the hard generation window
+    [CHAPTER_HARD_MIN_CHARS, CHAPTER_HARD_MAX_CHARS] (currently [1100, 2500])."""
     return CHAPTER_HARD_MIN_CHARS <= word_count <= CHAPTER_HARD_MAX_CHARS
 
 
