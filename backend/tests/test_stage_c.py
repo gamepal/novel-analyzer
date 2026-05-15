@@ -25,7 +25,9 @@ class TestParseGlobalConstants:
             "char_whitelist": ["主角"],
         })
         result = parse_global_constants(raw)
-        assert result["char_whitelist"] == ["主角"]
+        # _bound_char_whitelist normalises bare-string entries to the
+        # dict shape Stage E expects ({"name": ...}); see stage_c.py.
+        assert result["char_whitelist"] == [{"name": "主角"}]
         # Missing fields default to empty list
         assert result["power_keywords"] == []
         assert result["villain_summary"] == []
@@ -50,7 +52,8 @@ class TestParseGlobalConstants:
         })
         raw = f"```json\n{inner}\n```"
         result = parse_global_constants(raw)
-        assert result["char_whitelist"] == ["李四"]
+        # See note above — bare strings become {"name": ...} dicts.
+        assert result["char_whitelist"] == [{"name": "李四"}]
         assert result["power_keywords"] == ["元气"]
 
     def test_empty_string_returns_empty_lists(self):
