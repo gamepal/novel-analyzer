@@ -207,7 +207,7 @@ async def test_regen_loop_first_attempt_in_window_no_retry():
 
     async def llm(prompt: str, attempt: int) -> str:
         calls.append((prompt, attempt))
-        return _ch(_TARGET_CHAPTER_CHARS)  # 1100 — inside [1000,1200]
+        return _ch(_TARGET_CHAPTER_CHARS)  # 1800 — inside [1100,2500]
 
     content, wc, last = await generate_chapter_with_length_retry(
         base_prompt="P", call_llm=llm,
@@ -304,3 +304,12 @@ async def test_regen_loop_zero_attempts_means_single_call():
     assert calls == 1
     assert last == 0
     assert wc == 500
+
+
+def test_stage_e_constants_match_validator():
+    """Stage E 与 validator 字数常量必须双向一致,锁死同步。"""
+    from app.worker.stages import stage_e
+    from app.services import validator as v
+    assert stage_e._TARGET_CHAPTER_CHARS == v.CHAPTER_TARGET_CHARS
+    assert stage_e._MIN_CHAPTER_CHARS == v.CHAPTER_HARD_MIN_CHARS
+    assert stage_e._MAX_CHAPTER_CHARS == v.CHAPTER_HARD_MAX_CHARS

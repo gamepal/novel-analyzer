@@ -76,7 +76,7 @@ _CHAPTER_SYSTEM = (
     "3. 正文必须以output_state描述的状态收尾，不得提前或跳过。\n"
     "4. 禁止出现以下内容：流程说明、自我描述、「本章略过」「同上」、"
     "output_state/input_state等标记词。\n"
-    "5. 字数硬约束：本章正文长度必须在 900–2000 字之间，目标 1100 字。"
+    "5. 字数硬约束：本章正文长度必须在 1100–2500 字之间，目标 1800 字。"
     "通过细化叙述、心理与环境描写来达成长度，禁止灌水式重复或加入虚构情节。\n"
     "\n"
     "【每章四要素 — 缺一重写】\n"
@@ -105,9 +105,9 @@ _CHAPTER_SYSTEM = (
 )
 
 # Stage E length constraint (Chinese chars, applies to both tiers)
-_TARGET_CHAPTER_CHARS = 1100
-_MIN_CHAPTER_CHARS = 900
-_MAX_CHAPTER_CHARS = 2000
+_TARGET_CHAPTER_CHARS = 1800
+_MIN_CHAPTER_CHARS = 1100
+_MAX_CHAPTER_CHARS = 2500
 
 # Max additional regeneration attempts when the freshly produced chapter falls
 # outside the hard length window [_MIN_CHAPTER_CHARS, _MAX_CHAPTER_CHARS].
