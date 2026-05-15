@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-05-14 — 90 分质量约束 · prompt 注入(部分)
+
+- 新增 `backend/app/prompts/` 单源包,把《小说质量四档评级》(60/70/80/90)
+  注入 Stage B/C/D/E 系统提示词。已覆盖 5 处:
+  - Stage B 的内联 system(`_STAGE_B_SYSTEM`,新提升为模块级常量)
+  - Stage C 的 `_GLOBAL_CONSTANTS_SYSTEM` 与 `_TASK_ANALYSIS_SYSTEM`
+  - Stage D 的 `_BEAT_SHEET_SYSTEM`
+  - Stage E 的 `_CHAPTER_SYSTEM`(每章必走)
+- 每 stage 加一行焦点提示(`STAGE_X_FOCUS`),告诉模型本阶段优先扛哪一档。
+- **未完成**:Stage E 的 `_POLISH_SYSTEM` rubric 注入(原 Task 8)被跳过,
+  因为 `_POLISH_SYSTEM` 本身属于尚未 commit 的 polish 子系统 WIP
+  (含 `detect_ai_flavor` / `polish_chapter` 等)。
+  待该 WIP 落地后,需补一次 rubric 注入,模式与 `_CHAPTER_SYSTEM` 完全一致。
+- 与 PRD P1/P2 兼容:rubric 是前置自约束,不增加强制门槛,不递归重写。
+- 预期 token 增量 +3-5%(单任务 ~48K,polish 注入后预期 +3-6%)。
+- spec: `docs/superpowers/specs/2026-05-14-novel-quality-90-design.md`
+- plan: `docs/superpowers/plans/2026-05-14-novel-quality-90-prompts.md`
+
+---
+
 ## [v0.4.3] — 2026-05-14
 
 主题:**出厂重置 · 单一方案 DS-Pro 策划 + Kimi-K2.6 扩写**
