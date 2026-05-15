@@ -16,7 +16,7 @@ from app.models.enums import Tier
 
 
 # ---------------------------------------------------------------------------
-# check_word_count — single 900–1300 audit window for both tiers
+# check_word_count — single 1100–2500 audit window for both tiers
 # ---------------------------------------------------------------------------
 
 def test_check_word_count_in_window():
@@ -40,7 +40,7 @@ def test_check_word_count_at_boundaries_not_flagged():
 
 
 # ---------------------------------------------------------------------------
-# is_within_hard_word_count — Stage E regen trigger window 1000–1200
+# is_within_hard_word_count — Stage E regen trigger window 1100–2500
 # ---------------------------------------------------------------------------
 
 def test_hard_window_constants_inside_audit_window():

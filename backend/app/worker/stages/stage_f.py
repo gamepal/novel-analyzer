@@ -199,6 +199,11 @@ async def _run_stage_f(task_id: str, tid: uuid.UUID) -> None:
                         if flag not in current:  # idempotent on Stage F re-runs
                             current.append(flag)
                     cv_obj.flag_reason = current
+                    # Mirror the Backfill (Step 3) pattern: any non-empty
+                    # flag_reason should be visible to downstream queries that
+                    # filter on status == "flagged". determine_terminal_status
+                    # doesn't read status, but reporting / admin tools may.
+                    cv_obj.status = "flagged"
                     await save_session.commit()
 
         logger.info(
