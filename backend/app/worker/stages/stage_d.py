@@ -39,6 +39,33 @@ _MAX_PLACEHOLDER_CHAPTERS = 10
 # Response parser
 # ---------------------------------------------------------------------------
 
+_BEAT_FIELD_LIMITS = {
+    "title": 60,
+    "goal": 100,
+    "input_state": 150,
+    "output_state": 150,
+}
+
+
+def _bound_beat_field(name: str, value: str) -> str:
+    """Truncate an over-long beat-sheet field to its DB column limit.
+
+    BeatSheet columns are String(N); a verbose LLM (notably DS-V4-Pro)
+    can exceed them, which previously crashed the Stage D INSERT with
+    StringDataRightTruncationError. Silent truncation keeps the run
+    alive (PRD P1 over P2); the warning lets operators spot prompt drift.
+    """
+    limit = _BEAT_FIELD_LIMITS[name]
+    s = value or ""
+    if len(s) > limit:
+        logger.warning(
+            "parse_beat_sheet_response: %s over limit (%d > %d), truncating",
+            name, len(s), limit,
+        )
+        return s[:limit]
+    return s
+
+
 def parse_beat_sheet_response(raw: str) -> dict:
     """Parse LLM output into a beat-sheet dict.
 
@@ -60,10 +87,10 @@ def parse_beat_sheet_response(raw: str) -> dict:
     try:
         data = json.loads(text)
         return {
-            "title": data.get("title", ""),
-            "goal": data.get("goal", ""),
-            "input_state": data.get("input_state", ""),
-            "output_state": data.get("output_state", ""),
+            "title": _bound_beat_field("title", data.get("title", "")),
+            "goal": _bound_beat_field("goal", data.get("goal", "")),
+            "input_state": _bound_beat_field("input_state", data.get("input_state", "")),
+            "output_state": _bound_beat_field("output_state", data.get("output_state", "")),
             "is_placeholder": False,
         }
     except (json.JSONDecodeError, AttributeError):

@@ -114,3 +114,31 @@ class TestParseBeatSheetResponse:
         assert result["is_placeholder"] is True
         assert result["title"] == ""
         assert result["output_state"] == ""
+
+    def test_parse_beat_sheet_bounds_overlong_fields(self):
+        """超长字段按 model String(N) 上限截断;短字段原样。"""
+        raw = json.dumps({
+            "title": "标" * 80,          # 80 > 60
+            "goal": "目" * 115,          # 115 > 100  ← 复现本次 bug
+            "input_state": "入" * 30,    # 30 ≤ 150,原样
+            "output_state": "出" * 200,  # 200 > 150
+        }, ensure_ascii=False)
+        r = parse_beat_sheet_response(raw)
+
+        assert len(r["title"]) == 60
+        assert len(r["goal"]) == 100
+        assert r["input_state"] == "入" * 30
+        assert len(r["output_state"]) == 150
+        assert r["is_placeholder"] is False
+
+    def test_parse_beat_sheet_at_limit_not_truncated(self):
+        """恰好等于上限不截(闭区间)。"""
+        raw = json.dumps({
+            "title": "标" * 60, "goal": "目" * 100,
+            "input_state": "入" * 150, "output_state": "出" * 150,
+        }, ensure_ascii=False)
+        r = parse_beat_sheet_response(raw)
+        assert len(r["title"]) == 60
+        assert len(r["goal"]) == 100
+        assert len(r["input_state"]) == 150
+        assert len(r["output_state"]) == 150
