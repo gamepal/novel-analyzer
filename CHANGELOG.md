@@ -12,6 +12,19 @@
 
 ---
 
+## 2026-05-16 — 质量评级 70 分档新增开篇与结局要求
+
+- `quality_rubric.md` 70 分档(结构层)新增两条「做到」:
+  - **开篇吸引人**:描述清楚故事背景和角色介绍,为主线铺垫留悬念,展现角色魅力。
+  - **故事结尾结局完整**:在全本 90% 之后回收前面所有伏笔和悬念,情绪闭环,
+    主线彻底收尾,主要角色归宿圆满。
+- 同步更新 70 分档「对本系统的意义」:Stage D Beat Sheet 须首章即立背景/角色/
+  悬念,并在第 54 章(60 章 × 90%)之后兑现所有未收伏笔、闭合主线与角色归宿。
+- frontmatter `version` 1 → 2,`effective` 2026-05-14 → 2026-05-16。
+- 单源 rubric 改动经 `quality_rubric.py` 自动注入 Stage B/C/D/E 系统提示词,
+  无代码与 schema 变更;`test_quality_rubric_prompts.py` 仍全绿(四档表头不变)。
+- 总目标「最终小说质量必须达到 **90 分以上**」维持不变。
+
 ## 2026-05-15 — 修复 Stage D beat-sheet 字段超长崩溃
 
 - `parse_beat_sheet_response` 新增 `_bound_beat_field`,把 title/goal/
